@@ -32,7 +32,7 @@ const STAFF_BITS = ['SendMessages', 'SendMessagesInThreads'];
 const fail = message => Object.assign(new Error(message), { userFacing: true });
 const clip = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
-function createStaffCommands({ autoMod, textMutes, sendLog = async () => {}, staffRoleIds = guildId => autoMod.staffRoles(guildId) }) {
+function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => autoMod.staffRoles(guildId) }) {
   const isStaff = (member, guild) => member?.id === guild.ownerId || autoMod.isStaff(member, guild);
 
   function checkTarget(guild, actor, member) {
@@ -68,8 +68,8 @@ function createStaffCommands({ autoMod, textMutes, sendLog = async () => {}, sta
     const name = interaction.commandName;
     const target = interaction.options.getUser('usuario');
     const by = `<@${actor.id}>`;
-    const finish = async (summary, record, objetivo) => {
-      void sendLog('moderacion_staff', { servidor_id: guild.id, ejecutor_id: actor.id, objetivo_id: objetivo, comando: name, resultado: 'ok' });
+    // Cada acción queda en el canal de moderación como una línea legible.
+    const finish = async (summary, record) => {
       if (record) await autoMod.recordStaffAction(guild.id, record);
       return summary;
     };
@@ -209,7 +209,7 @@ function createStaffCommands({ autoMod, textMutes, sendLog = async () => {}, sta
     try {
       const actor = await guild.members.fetch({ user: interaction.user.id, force: true });
       if (!isStaff(actor, guild)) {
-        void sendLog('moderacion_staff', { servidor_id: guild.id, ejecutor_id: actor.id, comando: interaction.commandName, resultado: 'denegado' });
+        await autoMod.recordStaffAction(guild.id, `⛔ <@${actor.id}> intentó usar **/${interaction.commandName}** sin rol de staff.`);
         return reply('Este comando es solo para el staff (Líder, Admin y rangos de moderación).');
       }
       const motivo = (interaction.options.getString('motivo') || 'Sin motivo indicado').trim();
@@ -218,7 +218,7 @@ function createStaffCommands({ autoMod, textMutes, sendLog = async () => {}, sta
     } catch (error) {
       if (error.userFacing) return reply(error.message);
       console.error('[staff]', interaction.commandName, error.message);
-      void sendLog('moderacion_staff', { servidor_id: guild.id, ejecutor_id: interaction.user.id, comando: interaction.commandName, codigo: error.code || 'error', resultado: 'fallo' });
+      await autoMod.recordStaffAction(guild.id, `❌ **/${interaction.commandName}** de <@${interaction.user.id}> falló (código ${error.code || 'desconocido'}).`).catch(() => {});
       if (error.code === 50013 || error.code === 50001) return reply('Discord rechazó la acción. Revisa los permisos y la jerarquía del rol de TARS.');
       return reply('No pude completar la acción. Inténtalo de nuevo.');
     }

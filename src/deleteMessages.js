@@ -32,7 +32,8 @@ async function deleteMessages(ctx, text, { sendLog = () => {}, clearContext = ()
     const selected = [...messages.values()].sort((a, b) => b.createdTimestamp - a.createdTimestamp)
       .filter(message => message.id !== ctx.messageId && !message.pinned && message.createdTimestamp > oldest &&
         (!request.userId || message.author.id === request.userId) && (!confirmedIds || confirmedIds.has(message.id)) &&
-        !(message.author.id === me.id && [MARKER, ACTIVITY_MARKER, 'TARS · Presupuesto IA · No borrar'].includes(message.content)))
+        !(message.author.id === me.id && [MARKER, ACTIVITY_MARKER, 'TARS · Presupuesto IA · No borrar',
+          'TARS · Moderación automática · No borrar', 'TARS · Presupuesto moderación · No borrar'].includes(message.content)))
       .slice(0, request.count);
     if (!selected.length) return ctx.reply('No encontré mensajes borrables entre los últimos 100. Omito fijados, registros internos y mensajes de 14 días o más.');
     if (request.count > 50 && !confirmedIds) {

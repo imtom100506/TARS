@@ -2,6 +2,10 @@
 
 ## 2026-12-08
 
+- Canal propio de moderación (`alertChannelId` en `config/automod.json`): alertas, acciones del
+  staff y de TARS, y los eventos de `!tars mutea`, `!borrar` y desconexión de voz, en líneas
+  legibles. El canal de logs de TARS queda solo para las conversaciones con TARS.
+- `!borrar` protege también los registros de estado de la moderación automática.
 - Comandos slash para el staff: `/ban`, `/unban`, `/kick`, `/mute` (timeout), `/unmute`,
   `/warn`, `/advertencias`, `/bloquear`, `/desbloquear` y `/modo-lento`. Ocultos para
   quien no tiene Moderar miembros y restringidos por código a los roles de staff y al dueño;

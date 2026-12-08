@@ -75,10 +75,10 @@ const logChannelIds = guildId => {
   try { mapped = JSON.parse(process.env.TARS_LOG_CHANNELS || '{}')[guildId]; } catch { mapped = null; }
   return [process.env.LOG_CHANNEL_ID, process.env.TARS_STATE_CHANNEL_ID, mapped].filter(Boolean);
 };
-const autoMod = createAutoMod({ client, complete: messages => moderationAI.complete(messages), sendLog,
+const autoMod = createAutoMod({ client, complete: messages => moderationAI.complete(messages),
   isModerator: hasModeratorRole, ignoreChannelIds: logChannelIds, store: stateStore('TARS · Moderación automática · No borrar', 'tars-automod.json') });
 const autoModError = error => console.error('[automod]', error.message);
-const staffCommands = createStaffCommands({ autoMod, textMutes, sendLog });
+const staffCommands = createStaffCommands({ autoMod, textMutes });
 client.on('voiceStateUpdate', (oldState, newState) => {
   void audit.voice(oldState, newState).catch(activityError);
   void activity.voice(oldState, newState).catch(activityError);

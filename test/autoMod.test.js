@@ -70,7 +70,10 @@ test('borra invitaciones a otros servidores y respeta las del propio', async () 
   const foreign = setup();
   await foreign.autoMod.handleMessage(foreign.message('1', 'u1', 'únanse https://discord.gg/abc'));
   assert.deepEqual(foreign.deleted, ['1']);
-  assert.equal(foreign.sent.alert.length, 0);
+  // Sin alerta al staff: solo una línea de registro en el canal de moderación.
+  assert.equal(foreign.sent.alert.length, 1);
+  assert.match(foreign.sent.alert[0].content, /TARS\*\* borró una invitación a otro servidor de <@u1>/);
+  assert.deepEqual(foreign.sent.alert[0].allowedMentions, { parse: [] });
   const own = setup({ inviteGuild: GUILD });
   await own.autoMod.handleMessage(own.message('1', 'u1', 'https://discord.gg/abc'));
   assert.deepEqual(own.deleted, []);
@@ -145,5 +148,7 @@ test('orden: solo advierte por spam, sin avisar al staff', async () => {
   for (let i = 1; i <= 3; i++) await env.autoMod.handleMessage(env.message(String(i), 'a', 'compren mi wea'));
   assert.equal(env.sent.channel.length, 1);
   assert.match(env.sent.channel[0].content, /usa cada canal para lo que fue creado/);
-  assert.equal(env.sent.alert.length, 0);
+  assert.equal(env.sent.alert.length, 1);
+  assert.match(env.sent.alert[0].content, /TARS\*\* advirtió a <@a> por 2️⃣ Orden .*mensajes repetidos/);
+  assert.doesNotMatch(env.sent.alert[0].content, /Aviso de moderación|ALERTA/);
 });

@@ -5,6 +5,24 @@ const COUNTS = new Set(['cantidad', 'duracion_ms', 'solicitados', 'borrados', 's
 const PROCESS_TYPES = new Set(['conexion', 'error_fatal']);
 const TAGS = new Set(['accion', 'comando', 'codigo', 'resultado']);
 const validId = value => typeof value === 'string' && /^\d{1,22}$/.test(value);
+// Los eventos de moderación van al canal de moderación del servidor (config/automod.json),
+// no al canal de logs de conversación con TARS, y se escriben como una línea legible.
+const MODERATION_TYPES = new Map([
+  ['moderacion', '🛡️ **Moderación con !tars**'], ['moderacion_denegada', '⛔ **Moderación con !tars denegada**'],
+  ['moderacion_error', '❌ **Error de moderación con !tars**'], ['borrado', '🧹 **Borrado de mensajes**'],
+  ['borrado_error', '❌ **Error de borrado de mensajes**'], ['desconexion', '🔌 **Desconexión de voz**'],
+  ['mute_texto_finalizado', '🔊 **Fin de mute de texto**'], ['mute_texto_error', '❌ **Error de mute de texto**'],
+]);
+const LABELS = { ejecutor_id: 'por', objetivo_id: 'objetivo', usuario_id: 'usuario', canal_id: 'canal' };
+function moderationLine(type, fields) {
+  const parts = fields.filter(([key]) => key !== 'servidor_id').map(([key, value]) => key === 'canal_id' ? `canal: <#${value}>`
+    : LABELS[key] ? `${LABELS[key]}: ${value === 'todos' ? 'todos' : `<@${value}>`}` : `${key}: ${value}`);
+  return `${MODERATION_TYPES.get(type)} · ${parts.join(' · ')}`;
+}
+function defaultModerationChannels() {
+  try { return Object.fromEntries(Object.entries(require('../config/automod.json')).map(([guildId, item]) => [guildId, item.alertChannelId])); }
+  catch { return {}; }
+}
 function metadata(key, value) {
   if (IDS.has(key)) return validId(value) || key === 'objetivo_id' && value === 'todos' ? value : null;
   if (COUNTS.has(key)) return Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -25,7 +43,7 @@ function codeBlocks(text) {
   if (chunk) blocks.push('```\n' + chunk + '\n```');
   return blocks;
 }
-function createOperationalLog(client, env = process.env) {
+function createOperationalLog(client, env = process.env, { moderationChannels = defaultModerationChannels() } = {}) {
   const context = new AsyncLocalStorage();
   let pending = 0;
   const log = async (type, data = {}) => {
@@ -38,15 +56,18 @@ function createOperationalLog(client, env = process.env) {
     let destinations;
     try { destinations = JSON.parse(env.TARS_LOG_CHANNELS || '{}'); } catch { return; }
     if (!destinations || typeof destinations !== 'object' || Array.isArray(destinations)) return;
-    const channelId = processLevel ? env.LOG_CHANNEL_ID : destinations[guildId] || env.LOG_CHANNEL_ID;
+    const moderation = !processLevel && MODERATION_TYPES.has(type) && validId(moderationChannels[guildId]);
+    const channelId = processLevel ? env.LOG_CHANNEL_ID : moderation ? moderationChannels[guildId] : destinations[guildId] || env.LOG_CHANNEL_ID;
     if (!validId(channelId)) return;
     pending++;
     try {
       const channel = await client.channels.fetch(channelId);
       if (processLevel) guildId = channel?.guildId;
       if (!validId(guildId) || channel?.guildId !== guildId || !channel.isTextBased() || !channel.send) return;
-      const fields = Object.entries({ ...data, servidor_id: guildId }).map(([key, value]) => [key, metadata(key, value)])
-        .filter(([, value]) => value !== null).map(([key, value]) => `${key}: ${value}`).join('\n');
+      const entries = Object.entries({ ...data, servidor_id: guildId }).map(([key, value]) => [key, metadata(key, value)])
+        .filter(([, value]) => value !== null);
+      if (moderation) return void await channel.send({ content: moderationLine(type, entries).slice(0, 1990), allowedMentions: { parse: [] } });
+      const fields = entries.map(([key, value]) => `${key}: ${value}`).join('\n');
       const content = type === 'mensaje'
         ? `user: ${data.usuario ?? ''}\nmessage: ${data.mensaje ?? ''}`
         : type === 'respuesta'

@@ -70,3 +70,18 @@ test('process-wide events reach only LOG_CHANNEL_ID, never a per-guild map or a 
   await unset('conexion', {});
   assert.equal(sent.length, 1);
 });
+
+test('moderation events go to the moderation channel as readable lines; conversation logs stay in the log channel', async () => {
+  const sent = [];
+  const log = createOperationalLog({ channels: { fetch: async id => ({ guildId: '100', isTextBased: () => true, send: async p => sent.push([id, p]) }) } },
+    { LOG_CHANNEL_ID: '300' }, { moderationChannels: { 100: '700' } });
+  await log.withContext({ guild: { id: '100' } }, async () => {
+    await log('borrado', { ejecutor_id: '1', canal_id: '2', objetivo_id: 'todos', solicitados: 10, borrados: 9 });
+    await log('mensaje', { usuario: 'tom', mensaje: 'hola TARS' });
+  });
+  assert.equal(sent[0][0], '700');
+  assert.equal(sent[0][1].content, '🧹 **Borrado de mensajes** · por: <@1> · canal: <#2> · objetivo: todos · solicitados: 10 · borrados: 9');
+  assert.deepEqual(sent[0][1].allowedMentions, { parse: [] });
+  assert.equal(sent[1][0], '300');
+  assert.match(sent[1][1].content, /hola TARS/);
+});

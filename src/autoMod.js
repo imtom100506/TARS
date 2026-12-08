@@ -7,7 +7,7 @@ const RULE_LABEL = { respeto: '1️⃣ Respeto', orden: '2️⃣ Orden', conteni
 const WARNING_WINDOW = 7 * 86400000, REPEAT_LIMIT = 3, BUFFER = 40, REVIEW_SIZE = 25;
 const clip = (text, max) => { const value = String(text || '').replace(/`/g, "'"); return value.length > max ? `${value.slice(0, max - 1)}…` : value; };
 
-function createAutoMod({ client, complete, sendLog = async () => {}, config = require('../config/automod.json'), isModerator = () => false, store,
+function createAutoMod({ client, complete, config = require('../config/automod.json'), isModerator = () => false, store,
   ignoreChannelIds = () => [], now = Date.now, setTimer = (fn, ms) => setTimeout(fn, ms).unref?.(),
   batchSize = 30, batchIdleMs = 20 * 60000, respectDelayMs = 20000, minReviewGapMs = 60000 } = {}) {
   const spam = createSpamTracker({ now });
@@ -17,7 +17,20 @@ function createAutoMod({ client, complete, sendLog = async () => {}, config = re
   let state = { version: 1, warnings: {}, threats: [] }, loaded = !store, saving = Promise.resolve();
 
   const settings = guildId => config[guildId];
-  const log = (accion, data) => void sendLog('automod', { accion, ...data });
+  // Registro legible en el canal de moderación (nunca en el de logs de conversación) para acciones
+  // de TARS que no generan ya su propia alerta. El resto queda solo en la consola del proceso.
+  const RECORDS = {
+    borrar_invitacion: data => data.resultado === 'ok'
+      ? `🤖 **TARS** borró una invitación a otro servidor de <@${data.usuario_id}> en <#${data.canal_id}> (5️⃣ Publicidad).`
+      : `🤖 **TARS** no pudo borrar una invitación de <@${data.usuario_id}> en <#${data.canal_id}>: revisa sus permisos.`,
+    advertencia_orden: data => `🤖 **TARS** advirtió a <@${data.usuario_id}> por 2️⃣ Orden en <#${data.canal_id}>` +
+      ` (${data.resultado ? data.resultado.replace(/_/g, ' ') : 'canal equivocado o spam'}).`,
+  };
+  const log = (accion, data) => {
+    const text = RECORDS[accion]?.(data);
+    if (text) void recordStaffAction(data.servidor_id, text);
+    else console.info('[automod]', accion, JSON.stringify(data));
+  };
   const save = () => {
     if (!store) return Promise.resolve();
     saving = saving.then(() => store.write(JSON.stringify(state))).catch(error => console.error('[automod] No se pudo guardar el estado:', error.message));
