@@ -2,6 +2,13 @@
 
 ## 2026-12-08
 
+- Comandos slash para el staff: `/ban`, `/unban`, `/kick`, `/mute` (timeout), `/unmute`,
+  `/warn`, `/advertencias`, `/bloquear`, `/desbloquear` y `/modo-lento`. Ocultos para
+  quien no tiene Moderar miembros y restringidos por código a los roles de staff y al dueño;
+  sin sanciones al dueño, a otro staff ni a roles iguales o superiores.
+- Cada acción del staff se registra en el canal de alertas; si había una amenaza pendiente
+  sobre ese usuario, la alerta queda atendida y TARS no aplica su timeout automático.
+  `/warn` comparte el contador de advertencias de TARS.
 - Moderación automática del chat: filtro local en cada mensaje y edición, y revisión
   con IA del contexto (amenazas o insultos mutuos, varias reglas a la vez).
 - Respeto: advertencia en el canal, conteo (3 en 7 días = reincidencia) y aviso al staff.

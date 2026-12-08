@@ -187,13 +187,9 @@ function createAutoMod({ client, complete, sendLog = async () => {}, config = re
         log('borrar_contenido', ids);
       }
       if (item.rules.includes('respeto') && confirmed) {
-        const key = `${guild.id}:${item.userId}`;
-        const list = (state.warnings[key] || []).filter(time => now() - time < WARNING_WINDOW);
-        list.push(now());
-        state.warnings[key] = list;
-        item.warnings = list.length;
-        if (list.length >= REPEAT_LIMIT) repeat = true;
-        log('advertencia_respeto', { ...ids, cantidad: list.length });
+        item.warnings = pushWarning(guild.id, item.userId, { by: 'TARS', reason: clip(item.reasons.join(' '), 160) || 'Regla 1 (Respeto)' });
+        if (item.warnings >= REPEAT_LIMIT) repeat = true;
+        log('advertencia_respeto', { ...ids, cantidad: item.warnings });
       }
       if (item.rules.includes('amenaza')) urgent = true;
       if (item.rules.includes('orden') && confirmed && item.rules.length === 1) {
@@ -203,10 +199,53 @@ function createAutoMod({ client, complete, sendLog = async () => {}, config = re
       if (confirmed) notices.push(item);
       if (item.rules.some(rule => ['respeto', 'contenido', 'amenaza'].includes(rule))) alertItems.push(item);
     }
-    for (const key of Object.keys(state.warnings)) if (!state.warnings[key].some(time => now() - time < WARNING_WINDOW)) delete state.warnings[key];
     if (notices.length) await notifyChannel(channel, notices, { confirmed });
     if (alertItems.length) await alertStaff(guild, channel, alertItems, { urgent, repeat, confirmed, entry, guildConfig });
     await save();
+  }
+
+  // Advertencias de TARS y del staff comparten contador. Formato antiguo: solo la marca de tiempo.
+  const warningTime = entry => typeof entry === 'number' ? entry : entry?.time;
+  function recentWarnings(guildId, userId) {
+    return (state.warnings[`${guildId}:${userId}`] || []).filter(entry => now() - warningTime(entry) < WARNING_WINDOW)
+      .map(entry => typeof entry === 'number' ? { time: entry, by: 'TARS', reason: '' } : entry);
+  }
+  function pushWarning(guildId, userId, { by, reason }) {
+    const list = [...recentWarnings(guildId, userId), { time: now(), by, reason }];
+    state.warnings[`${guildId}:${userId}`] = list;
+    for (const key of Object.keys(state.warnings)) {
+      if (!state.warnings[key].some(entry => now() - warningTime(entry) < WARNING_WINDOW)) delete state.warnings[key];
+    }
+    return list.length;
+  }
+
+  // Advertencia manual del staff (/warn): mismo contador y misma alerta de reincidencia que TARS.
+  async function addWarning(guild, channel, userId, actor, reason) {
+    const count = pushWarning(guild.id, userId, { by: actor.id, reason: clip(reason, 160) });
+    await save();
+    log('advertencia_staff', { servidor_id: guild.id, usuario_id: userId, ejecutor_id: actor.id, cantidad: count });
+    const guildConfig = settings(guild.id);
+    if (count >= REPEAT_LIMIT && guildConfig) {
+      await alertStaff(guild, channel, [{ userId, rules: ['respeto'], messageIds: [], severity: 'media', warnings: count,
+        reasons: [`Advertencia manual de <@${actor.id}>: ${clip(reason, 200)}`] }], { urgent: false, repeat: true, confirmed: true, guildConfig });
+    }
+    return count;
+  }
+
+  async function recordStaffAction(guildId, content) {
+    const alertChannelId = settings(guildId)?.alertChannelId;
+    if (!alertChannelId) return;
+    try {
+      const channel = await client.channels.fetch(alertChannelId);
+      await channel.send({ content: clip(content, 1990), allowedMentions: { parse: [] } });
+    } catch (error) { console.warn('[automod] No se pudo registrar la acción del staff:', error.message); }
+  }
+
+  // Si el staff sanciona a alguien con una alerta de amenaza pendiente, esa alerta queda atendida.
+  async function acknowledgeUser(guildId, userId, actor, command) {
+    const pending = state.threats.filter(item => item.guildId === guildId && item.status === 'pendiente' && item.userIds.includes(userId));
+    for (const threat of pending) await resolveThreat(threat.id, actor, 'atendido', `✅ Atendido: <@${actor.id}> aplicó ${command} a <@${userId}>. TARS no aplicará medidas.`);
+    return pending.length;
   }
 
   async function notifyChannel(channel, items) {
@@ -262,7 +301,7 @@ function createAutoMod({ client, complete, sendLog = async () => {}, config = re
     setTimer(() => void resolveThreat(threat.id, null, 'sin_respuesta'), Math.max(0, threat.due - now()));
   }
 
-  async function resolveThreat(threatId, actor, reason) {
+  async function resolveThreat(threatId, actor, reason, note) {
     const threat = state.threats.find(item => item.id === threatId);
     if (!threat || threat.status !== 'pendiente') return null;
     threat.status = reason === 'atendido' ? 'atendido' : 'silenciado';
@@ -284,7 +323,7 @@ function createAutoMod({ client, complete, sendLog = async () => {}, config = re
         }
       }
     }
-    const summary = threat.status === 'atendido' ? `✅ Atendido por <@${actor.id}>. TARS no aplicará medidas.`
+    const summary = threat.status === 'atendido' ? note || `✅ Atendido por <@${actor.id}>. TARS no aplicará medidas.`
       : `🔇 ${actor ? `Silenciado por orden de <@${actor.id}>` : 'Nadie respondió a tiempo; TARS actuó'}: ${results.join(', ')}.`;
     try {
       const channel = await client.channels.fetch(threat.alertChannelId);
@@ -310,7 +349,8 @@ function createAutoMod({ client, complete, sendLog = async () => {}, config = re
     return true;
   }
 
-  return { start, handleMessage, handleInteraction, review, apply, resolveThreat, state: () => state };
+  return { start, handleMessage, handleInteraction, review, apply, resolveThreat, addWarning, recentWarnings,
+    recordStaffAction, acknowledgeUser, isStaff: isExempt, staffRoles: guildId => settings(guildId)?.staffRoleIds || [], locks: () => (state.locks ||= {}), saveState: save, state: () => state };
 }
 
 module.exports = { createAutoMod };

@@ -13,6 +13,7 @@ const { createRequestLimits } = require('./requestLimits');
 const { activityVisibility, hasModeratorRole } = require('./accessPolicy');
 const { createAI } = require('./aiClient');
 const { createAutoMod } = require('./autoMod');
+const { createStaffCommands } = require('./staffCommands');
 const { disconnectMember } = require('./disconnectMember');
 const { HELP, commandReply } = require("./botCapabilities");
 const { parseModeration, moderate } = require("./moderation");
@@ -77,6 +78,7 @@ const logChannelIds = guildId => {
 const autoMod = createAutoMod({ client, complete: messages => moderationAI.complete(messages), sendLog,
   isModerator: hasModeratorRole, ignoreChannelIds: logChannelIds, store: stateStore('TARS · Moderación automática · No borrar', 'tars-automod.json') });
 const autoModError = error => console.error('[automod]', error.message);
+const staffCommands = createStaffCommands({ autoMod, textMutes, sendLog });
 client.on('voiceStateUpdate', (oldState, newState) => {
   void audit.voice(oldState, newState).catch(activityError);
   void activity.voice(oldState, newState).catch(activityError);
@@ -118,6 +120,7 @@ const commands = [
     .addIntegerOption(o => o.setName("cantidad").setDescription("Mensajes a resumir (1 a 50)").setMinValue(1).setMaxValue(50)),
   new SlashCommandBuilder().setName("usuarios").setDescription("Lista usuarios conectados o con un rol específico")
     .addStringOption(o => o.setName("rol").setDescription("Nombre del rol a filtrar (opcional)")),
+  ...staffCommands.definitions,
 ].map(command => command.toJSON());
 
 client.once("ready", async () => {
@@ -272,6 +275,9 @@ async function handleError(ctx, error) {
 
 client.on("interactionCreate", async interaction => {
   if (interaction.isButton?.()) return void autoMod.handleInteraction(interaction).catch(autoModError);
+  if (interaction.isChatInputCommand?.() && staffCommands.handles(interaction.commandName)) {
+    return void staffCommands.handle(interaction).catch(error => console.error('[staff]', error.message));
+  }
   if (!interaction.isChatInputCommand() || !interaction.isRepliable()) return;
   if (!commands.some(command => command.name === interaction.commandName)) return;
   const ephemeral = ["reset", "ayuda"].includes(interaction.commandName) ||
