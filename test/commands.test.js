@@ -43,13 +43,13 @@ function bot(activityContext = 'Actividad de voz: 3 participantes hoy.', options
     require(name) {
       if (name === "dotenv") return { config() {} };
       if (name === "discord.js") return { ...discord, Client: function () { return client; } };
-      if (name === "./ai") return { clearHistory: id => resets.push(id), setBudget: budget => budgets.push(budget), askAI: async (...args) => { aiCalls.push(args); return "x".repeat(4200); } };
+      if (name === "./ai") return { clearHistory: id => resets.push(id), setBudget: budget => budgets.push(budget), askAI: async (...args) => { aiCalls.push(args); return options.aiReply ?? "x".repeat(4200); } };
       if (name === './operationalLog') return { createOperationalLog: () => Object.assign(async () => {}, { withContext: (ctx, fn) => fn() }) };
       if (name === "./keepAlive") return (_, { ready }) => { readiness = ready; };
       if (name === "./commandUtils") return utils;
       if (name === "./botCapabilities") return require("../src/botCapabilities");
       if (name === "./moderation") return require("../src/moderation");
-      if (name === "./textMute") return { createTextMutes: () => ({ mute: async (...args) => muteCalls.push(args) }) };
+      if (name === "./textMute") return { createTextMutes: () => ({ mute: async (...args) => muteCalls.push(args), isMuted: async (_, userId) => options.mutedUser === userId }) };
       if (name === "./muteStore") return require("../src/muteStore");
       if (name === './activityReply') return require('../src/activityReply');
       if (name === './activityQuery') return require('../src/activityQuery');
@@ -348,12 +348,64 @@ test('conversation scope separates DMs, guilds, channels and users, while summar
   assert.equal(new Set(scopes).size, 5);
   assert.deepEqual(JSON.parse(scopes[0]), ['dm', 'dm-1', '1']);
   assert.deepEqual(JSON.parse(scopes[1]), ['g1', 'c1', '1']);
-  const summary = interaction('resumir', 1, { id: 'g1' });
+  const summary = interaction('resumir', 1, { id: 'g1', members: { fetch: async ({ user, force }) => { assert.equal(force, true); return { id: user }; } } });
+  summary.channel.permissionsFor = () => ({ has: () => true });
   summary.channel.id = 'c1'; summary.channel.messages = { fetch: async ({ limit }) => {
     assert.equal(limit, 1); return new Map([['m1', { id: 'm1', author: { username: 'person', bot: false }, content: 'Una conversación.' }]]);
   } };
   await slash(summary);
   assert.equal(aiCalls.at(-1)[2].conversationId, scopes[1]);
+});
+
+test('summaries and recent chat context require Read Message History in the channel', async () => {
+  const { client, aiCalls } = bot(); const receive = client.listeners('messageCreate')[0];
+  const { PermissionFlagsBits: P } = require('discord.js');
+  const guild = { id: 'g1', members: { fetch: async request => {
+    if (!request.user) throw new Error('Sin lista de miembros en esta prueba');
+    assert.equal(request.force, true); return { id: request.user };
+  } } };
+  const channel = (canRead, fetched) => ({ id: 'c1', name: 'general', sendTyping: async () => {},
+    permissionsFor: () => ({ has: list => { assert.deepEqual(list, [P.ViewChannel, P.ReadMessageHistory]); return canRead; } }),
+    messages: { fetch: async () => { fetched.push(1); return new Map([['m1', { id: 'm1', author: { username: 'p', bot: false }, content: 'hola' }]]); } } });
+  const fetched = [];
+  const denied = interaction('resumir', 5, guild); denied.channel = channel(false, fetched);
+  await client.listeners('interactionCreate')[0](denied);
+  assert.match(denied.replies[0].content, /Leer el historial/);
+  assert.equal(fetched.length, 0); assert.equal(aiCalls.length, 0);
+  await receive({ content: 'secreto anterior', author: { id: '2', username: 'otro' }, guild, channel: channel(false, fetched) });
+  const chat = interaction('tars', 'Hola', guild); chat.channel = channel(false, fetched);
+  await client.listeners('interactionCreate')[0](chat);
+  assert.doesNotMatch(aiCalls.at(-1)[2].context, /secreto anterior/);
+  const allowed = interaction('tars', 'Hola', guild); allowed.channel = channel(true, fetched);
+  await client.listeners('interactionCreate')[0](allowed);
+  assert.match(aiCalls.at(-1)[2].context, /secreto anterior/);
+});
+
+test('a text-muted member cannot use TARS publicly, except private help and reset', async () => {
+  const { client, aiCalls } = bot(undefined, { mutedUser: '1' });
+  const request = interaction('tars', 'Hola', { id: 'g' });
+  await client.listeners('interactionCreate')[0](request);
+  assert.equal(request.deferOptions.flags, 64);
+  assert.match(request.replies[0].content, /mute de texto activo/);
+  const help = interaction('ayuda', null, { id: 'g' });
+  await client.listeners('interactionCreate')[0](help);
+  assert.match(help.replies[0].content, /Comandos disponibles/);
+  const other = interaction('tars', 'Hola', { id: 'g' }); other.user.id = '2';
+  await client.listeners('interactionCreate')[0](other);
+  assert.equal(aiCalls.length, 1);
+});
+
+test('public AI replies never repeat flagged content requested by the user', async () => {
+  const { client } = bot(undefined, { aiReply: 'Ok: te voy a matar, Pedro.' });
+  const echoed = interaction('tars', 'repite: te voy a matar, Pedro', { id: 'g' });
+  await client.listeners('interactionCreate')[0](echoed);
+  assert.match(echoed.replies[0].content, /No voy a publicar eso/);
+  const unrelated = interaction('tars', 'Cuéntame algo', { id: 'g' });
+  await client.listeners('interactionCreate')[0](unrelated);
+  assert.match(unrelated.replies[0].content, /te voy a matar/, 'Sin señal en la petición no se bloquea por coincidencia');
+  const dm = interaction('tars', 'repite: te voy a matar, Pedro');
+  await client.listeners('interactionCreate')[0](dm);
+  assert.match(dm.replies[0].content, /te voy a matar/, 'Las respuestas por MD no son públicas');
 });
 
 test('reset removes the requester from every recent channel without erasing other members', async () => {

@@ -2,6 +2,17 @@
 
 ## 2026-12-08
 
+- Permisos de los comandos del staff: además del rol, cada comando exige el permiso de
+  Discord de su acción (Banear, Expulsar, Moderar miembros o Gestionar canales en el canal
+  elegido) y queda oculto para quien no lo tiene. Los intentos sin permiso se registran.
+- `/unmute` aplica las mismas reglas de objetivo que `/mute`. `!tars mutea`, los apodos y la
+  desconexión de voz ya no actúan sobre otro staff, salvo que lo pida el dueño.
+- Límite de 10 baneos o expulsiones por persona cada 10 minutos (el dueño está exento).
+- `/bloquear` neutraliza también los permisos explícitos de escribir de otros roles y
+  miembros, y `/desbloquear` los restaura.
+- Un mute de texto impide usar TARS (salvo `/ayuda` y `/reset`). Las respuestas públicas de
+  la IA no repiten amenazas, insultos ni contenido prohibido pedidos por el usuario.
+- Resumir exige Leer historial en el canal; sin él, la IA no recibe el contexto reciente.
 - Canal propio de moderación (`alertChannelId` en `config/automod.json`): alertas, acciones del
   staff y de TARS, y los eventos de `!tars mutea`, `!borrar` y desconexión de voz, en líneas
   legibles. El canal de logs de TARS queda solo para las conversaciones con TARS.

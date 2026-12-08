@@ -13,7 +13,7 @@ function fixture(options = {}) {
   };
   const target = {
     id: options.targetId ?? "123", user: { bot: options.bot ?? false },
-    roles: { highest: {} }, manageable: options.manageable ?? true,
+    roles: { highest: {}, cache: { some: predicate => !!options.targetStaff && predicate({ id: "moderator-role" }) } }, manageable: options.manageable ?? true,
     permissions: { has: () => options.admin ?? false }, isCommunicationDisabled: () => options.oldTimeout ?? false,
     async timeout() { throw new Error("No se debe modificar la voz mediante timeout"); },
     async setNickname(value, reason) { if (options.failure) throw { code: options.failure }; calls.push(["nickname", value, reason]); },
@@ -95,6 +95,22 @@ test("roles, permissions, actor and bot hierarchy prevent unauthorized mutations
   const owner = fixture({ ownerId: "1", role: false, position: -1 });
   await owner.run("mute <@123> 10m");
   assert.equal(owner.calls.length, 1);
+});
+
+test("only the owner can moderate another staff member, as with the staff slash commands", async () => {
+  for (const text of ["mute <@123> 10m", "desmutea <@123>", "apodo <@123> Nuevo"]) {
+    const f = fixture({ targetStaff: true });
+    await f.run(text);
+    assert.equal(f.calls.length, 0);
+    assert.match(f.replies[0], /otro miembro del staff/);
+    assert.equal(f.logs[0][0], "moderacion_denegada");
+    const owner = fixture({ targetStaff: true, ownerId: "1" });
+    await owner.run(text);
+    assert.equal(owner.calls.length, 1);
+  }
+  const admin = fixture({ admin: true });
+  await admin.run("apodo <@123> Nuevo");
+  assert.equal(admin.calls.length, 0);
 });
 
 test("DMs, invalid syntax, missing targets and API failures never confirm success", async () => {

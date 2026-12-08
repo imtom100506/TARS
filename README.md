@@ -181,6 +181,23 @@ con una lista separada por comas. Revisa esa configuración si recreas los roles
 Desconectar requiere además Mover miembros en el canal y jerarquía válida para el
 solicitante y TARS. El dueño conserva su excepción de rol y jerarquía propia.
 
+Los comandos slash del staff exigen el rol de staff y, además, el permiso de Discord de
+cada acción: Banear miembros (`/ban`, `/unban`), Expulsar miembros (`/kick`), Moderar
+miembros (`/mute`, `/unmute`, `/warn`, `/advertencias`) y Gestionar canales en el canal
+elegido (`/bloquear`, `/desbloquear`, `/modo-lento`). Ese permiso también oculta cada
+comando a quien no lo tiene, así que TARS nunca presta sus propios permisos. Solo el
+dueño actúa sobre otro miembro del staff, también con `!tars mutea`, apodos y la
+desconexión de voz; `/unmute` sigue las mismas reglas que `/mute`. Cada persona puede
+banear o expulsar como máximo 10 veces cada 10 minutos (el dueño está exento).
+`/bloquear` también retira el permiso explícito de escribir de otros roles o miembros y
+`/desbloquear` lo restaura.
+
+Quien tiene un mute de texto activo no puede usar TARS salvo `/ayuda` y `/reset`.
+Resumir exige Ver canal y Leer historial en ese canal; sin ese permiso, la IA tampoco
+recibe los mensajes recientes del canal. En un servidor, TARS no publica una respuesta
+de la IA que repita una amenaza, un insulto o contenido prohibido que venía en la
+petición, ni enlaces peligrosos; lo registra en el canal de moderación.
+
 Las consultas de texto y `/usuarios` tienen límites previos a las operaciones costosas: 6 solicitudes por
 usuario y 30 por servidor por minuto, además del presupuesto persistente del proveedor.
 

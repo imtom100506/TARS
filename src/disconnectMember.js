@@ -1,7 +1,7 @@
 const { PermissionFlagsBits: P } = require('discord.js');
-const { hasModeratorRole } = require('./accessPolicy');
+const { hasModeratorRole, isStaffMember } = require('./accessPolicy');
 const { mentionedUserId } = require('./commandUtils');
-async function disconnectMember(ctx, text, sendLog) {
+async function disconnectMember(ctx, text, sendLog, { isStaff = isStaffMember } = {}) {
   const guild = ctx.guild;
   const actor = await guild.members.fetch({ user: ctx.user.id, force: true });
   const owner = ctx.user.id === guild.ownerId;
@@ -13,6 +13,8 @@ async function disconnectMember(ctx, text, sendLog) {
   if (id === ctx.user.id || id === guild.ownerId || (!owner && actor.roles.highest.comparePositionTo(target.roles.highest) <= 0)) {
     return ctx.reply('No puedo desconectar a ese usuario: revisa la jerarquía de roles.');
   }
+  // Misma regla que los comandos del staff: solo el dueño actúa sobre otro miembro del staff.
+  if (!owner && isStaff(target, guild)) return ctx.reply('No puedes desconectar a otro miembro del staff.');
   if (!target.voice.channelId) return ctx.reply(`${target.user.username} no está en ningún canal de voz.`);
   const channel = await guild.channels.fetch(target.voice.channelId, { force: true });
   const me = await guild.members.fetchMe({ force: true });

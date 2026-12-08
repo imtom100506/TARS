@@ -10,29 +10,33 @@ const config = { [GUILD]: { alertChannelId: ALERT, staffRoleIds: [STAFF_ROLE], t
 function overwrites() {
   const cache = new Map();
   const bits = names => Object.keys(names).reduce((sum, name) => sum | P[name], 0n);
-  const make = (allow, deny) => ({ allow: { bitfield: allow, has: bit => (allow & bit) === bit }, deny: { bitfield: deny, has: bit => (deny & bit) === bit } });
+  const make = (id, type, allow, deny) => ({ id, type, allow: { bitfield: allow, has: bit => (allow & bit) === bit }, deny: { bitfield: deny, has: bit => (deny & bit) === bit } });
   return { cache, calls: [],
-    async edit(id, values) {
-      this.calls.push(['edit', id, values]);
-      const current = cache.get(id) || make(0n, 0n);
+    async edit(id, values, options = {}) {
+      this.calls.push(['edit', id, values, options.type]);
+      const current = cache.get(id) || make(id, options.type ?? 0, 0n, 0n);
       let allow = current.allow.bitfield, deny = current.deny.bitfield;
       for (const [name, value] of Object.entries(values)) {
         allow &= ~P[name]; deny &= ~P[name];
         if (value === true) allow |= P[name];
         if (value === false) deny |= P[name];
       }
-      cache.set(id, make(allow, deny));
+      cache.set(id, make(id, current.type, allow, deny));
     },
     async delete(id) { this.calls.push(['delete', id]); cache.delete(id); },
-    seed(id, allow, deny) { cache.set(id, make(bits(allow), bits(deny))); } };
+    seed(id, allow, deny, type = 0) { cache.set(id, make(id, type, bits(allow), bits(deny))); } };
 }
 
-function setup() {
+const STAFF_PERMISSIONS = [P.BanMembers, P.KickMembers, P.ModerateMembers, P.ManageChannels, P.ViewChannel];
+const ALL = Object.values(P);
+const grants = list => permission => (Array.isArray(permission) ? permission : [permission]).every(bit => list.includes(bit));
+
+function setup({ now } = {}) {
   const records = [], dms = [], bans = new Map(), calls = [], channelPosts = [];
   const role = position => ({ comparePositionTo: other => position - other.position, position });
-  const member = (id, { position = 1, staff = false, admin = false, timedOut = false } = {}) => ({
+  const member = (id, { position = 1, staff = false, admin = false, timedOut = false, perms = staff ? STAFF_PERMISSIONS : [] } = {}) => ({
     id, user: { id }, roles: { highest: role(position), cache: { some: fn => staff && fn({ id: STAFF_ROLE }) } },
-    permissions: { has: permission => admin && permission === P.Administrator },
+    perms: admin ? ALL : perms, permissions: { has: grants(admin ? ALL : perms) },
     bannable: true, kickable: true, moderatable: !admin, isCommunicationDisabled: () => timedOut,
     async kick(reason) { calls.push(['kick', id, reason]); },
     async timeout(ms, reason) { calls.push(['timeout', id, ms, reason]); },
@@ -40,10 +44,13 @@ function setup() {
   const members = new Map([
     ['mod', member('mod', { position: 10, staff: true })], ['user', member('user', { position: 1 })],
     ['muted', member('muted', { position: 1, timedOut: true })], ['othermod', member('othermod', { position: 5, staff: true })],
-    ['highuser', member('highuser', { position: 20 })], ['owner', member('owner', { position: 30 })], ['pleb', member('pleb', { position: 2 })],
+    ['highuser', member('highuser', { position: 20 })], ['owner', member('owner', { position: 30, perms: ALL })], ['pleb', member('pleb', { position: 2 })],
+    ['junior', member('junior', { position: 8, staff: true, perms: [P.ModerateMembers, P.ViewChannel] })],
+    ...Array.from({ length: 11 }, (_, i) => [`raider${i}`, member(`raider${i}`, { position: 1 })]),
   ]);
   const permissionOverwrites = overwrites();
   const textChannel = { id: 'c1', permissionOverwrites, isThread: () => false, rate: null,
+    permissionsFor: subject => ({ has: grants(subject.channelPerms || subject.perms || []) }),
     async send(payload) { channelPosts.push(payload); }, async setRateLimitPerUser(seconds) { this.rate = seconds; } };
   const guild = { id: GUILD, name: 'The Goats', ownerId: 'owner', roles: { cache: new Map([[STAFF_ROLE, {}]]) },
     members: { me: { id: 'tars' }, async fetch({ user }) { if (!members.has(user)) throw { code: 10007 }; return members.get(user); },
@@ -56,7 +63,7 @@ function setup() {
   const timers = [];
   const autoMod = createAutoMod({ client, config, complete: async () => '{"infracciones":[]}', setTimer: fn => timers.push(fn) });
   const textUnmutes = [];
-  const staff = createStaffCommands({ autoMod, textMutes: { async unmute(_, id) { textUnmutes.push(id); return id === 'user'; } } });
+  const staff = createStaffCommands({ autoMod, ...(now ? { now } : {}), textMutes: { async unmute(_, id) { textUnmutes.push(id); return id === 'user' || id === 'othermod'; } } });
   async function run(commandName, { actor = 'mod', user, motivo, duracion, borrar, segundos } = {}) {
     const replies = [];
     await staff.handle({ commandName, guild, channel: textChannel, user: { id: actor, username: actor },
@@ -66,14 +73,38 @@ function setup() {
       async deferReply(options) { assert.equal(options.flags, 64); }, async editReply(payload) { replies.push(payload.content); } });
     return replies[0];
   }
-  return { run, autoMod, staff, records, dms, calls, bans, channelPosts, textChannel, permissionOverwrites, textUnmutes, timers };
+  return { run, autoMod, staff, records, dms, calls, bans, channelPosts, textChannel, permissionOverwrites, textUnmutes, timers, members };
 }
 
-test('todos los comandos del staff quedan ocultos para quien no tiene Moderar miembros', () => {
+test('cada comando del staff queda oculto para quien no tiene el permiso de Discord de su acción', () => {
   const { staff } = setup();
   const names = staff.definitions.map(definition => definition.name).sort();
   assert.deepEqual(names, ['advertencias', 'ban', 'bloquear', 'desbloquear', 'kick', 'modo-lento', 'mute', 'unban', 'unmute', 'warn']);
-  for (const definition of staff.definitions) assert.equal(definition.toJSON().default_member_permissions, String(P.ModerateMembers));
+  const expected = { ban: P.BanMembers, unban: P.BanMembers, kick: P.KickMembers, mute: P.ModerateMembers, unmute: P.ModerateMembers,
+    warn: P.ModerateMembers, advertencias: P.ModerateMembers, bloquear: P.ManageChannels, desbloquear: P.ManageChannels, 'modo-lento': P.ManageChannels };
+  for (const definition of staff.definitions) assert.equal(definition.toJSON().default_member_permissions, String(expected[definition.name]), definition.name);
+});
+
+test('el rol de staff no basta: TARS no presta sus permisos y registra el intento', async () => {
+  const env = setup();
+  assert.match(await env.run('ban', { actor: 'junior', user: 'user' }), /Banear miembros/);
+  assert.match(await env.run('unban', { actor: 'junior', user: 'user' }), /Banear miembros/);
+  assert.match(await env.run('kick', { actor: 'junior', user: 'user' }), /Expulsar miembros/);
+  assert.match(await env.run('bloquear', { actor: 'junior' }), /Gestionar canales/);
+  assert.match(await env.run('modo-lento', { actor: 'junior', segundos: 30 }), /Gestionar canales/);
+  assert.equal(env.calls.length, 0);
+  assert.equal(env.textChannel.rate, null);
+  assert.equal(env.permissionOverwrites.calls.length, 0);
+  assert.ok(env.records.some(record => /<@junior> intentó usar \*\*\/ban\*\* sin el permiso Banear miembros/.test(record.content)));
+  assert.ok(env.records.some(record => /<@junior> intentó usar \*\*\/bloquear\*\* en <#c1>/.test(record.content)));
+  assert.match(await env.run('mute', { actor: 'junior', user: 'user', duracion: '10m' }), /silenciado/);
+});
+
+test('los comandos de canal miran el permiso en el canal elegido, no en el servidor', async () => {
+  const env = setup();
+  env.members.get('mod').channelPerms = [P.ViewChannel];
+  assert.match(await env.run('modo-lento', { segundos: 30 }), /Gestionar canales en ese canal/);
+  assert.equal(env.textChannel.rate, null);
 });
 
 test('solo el staff puede usarlos', async () => {
@@ -117,6 +148,27 @@ test('/ban acepta IDs de usuarios que no están en el servidor y /unban lo revie
   assert.match(await env.run('unban', { user: 'ausente' }), /no está baneado/);
 });
 
+test('/unmute sigue las reglas de objetivo: ni a sí mismo, ni a otro staff, ni a un rol superior', async () => {
+  const env = setup();
+  assert.match(await env.run('unmute', { user: 'mod' }), /ti mismo/);
+  assert.match(await env.run('unmute', { user: 'othermod' }), /otro miembro del staff/);
+  assert.match(await env.run('unmute', { user: 'highuser' }), /rol inferior/);
+  assert.deepEqual(env.textUnmutes, []);
+  assert.match(await env.run('unmute', { actor: 'owner', user: 'othermod' }), /mute de texto retirado/);
+});
+
+test('límite de 10 baneos o expulsiones cada 10 minutos por persona; el dueño queda exento', async () => {
+  let time = 0;
+  const env = setup({ now: () => time });
+  for (let i = 0; i < 10; i++) assert.match(await env.run(i % 2 ? 'kick' : 'ban', { user: `raider${i}` }), /baneado|expulsado/);
+  assert.match(await env.run('ban', { user: 'raider10' }), /límite de 10/);
+  assert.equal(env.bans.has('raider10'), false);
+  assert.ok(env.records.some(record => /<@mod> alcanzó el límite.*\*\*\/ban\*\* sobre <@raider10> no se ejecutó/.test(record.content)));
+  assert.match(await env.run('ban', { actor: 'owner', user: 'raider10' }), /baneado/);
+  time += 10 * 60000;
+  assert.match(await env.run('kick', { user: 'user' }), /expulsado/);
+});
+
 test('/kick, /mute y /unmute', async () => {
   const env = setup();
   assert.match(await env.run('kick', { user: 'user', motivo: 'spam' }), /expulsado/);
@@ -154,6 +206,25 @@ test('/bloquear deja escribir solo al staff y /desbloquear restaura los permisos
   assert.equal(env.permissionOverwrites.cache.get(GUILD).allow.has(P.SendMessages), true);
   assert.equal(env.permissionOverwrites.cache.has(STAFF_ROLE), false);
   assert.match(await env.run('desbloquear'), /no fue bloqueado/);
+});
+
+test('/bloquear neutraliza otros roles y miembros con permiso explícito de escribir y /desbloquear los restaura', async () => {
+  const env = setup();
+  env.permissionOverwrites.seed('vip', { SendMessages: true, AttachFiles: true }, {});
+  env.permissionOverwrites.seed('friend', { SendMessages: true }, { CreatePublicThreads: true }, 1);
+  env.permissionOverwrites.seed('quiet', {}, { SendMessages: true });
+  assert.match(await env.run('bloquear'), /bloqueado/);
+  const cache = env.permissionOverwrites.cache;
+  assert.equal(cache.get('vip').allow.has(P.SendMessages), false);
+  assert.equal(cache.get('vip').allow.has(P.AttachFiles), true, 'Solo se tocan los permisos de escribir');
+  assert.equal(cache.get('friend').allow.has(P.SendMessages), false);
+  assert.ok(env.permissionOverwrites.calls.some(call => call[1] === 'friend' && call[3] === 1), 'Un miembro se edita como miembro');
+  assert.equal(env.permissionOverwrites.calls.some(call => call[1] === 'quiet'), false);
+  assert.match(await env.run('desbloquear'), /desbloqueado/);
+  assert.equal(cache.get('vip').allow.has(P.SendMessages), true);
+  assert.equal(cache.get('friend').allow.has(P.SendMessages), true);
+  assert.equal(cache.get('friend').deny.has(P.CreatePublicThreads), true);
+  assert.equal(cache.get('quiet').deny.has(P.SendMessages), true);
 });
 
 test('/modo-lento ajusta y desactiva', async () => {

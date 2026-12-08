@@ -1,6 +1,6 @@
 const { PermissionFlagsBits } = require("discord.js");
 const { mentionedUserId } = require("./commandUtils");
-const { hasModeratorRole } = require("./accessPolicy");
+const { hasModeratorRole, isStaffMember } = require("./accessPolicy");
 
 const MAX_MUTE = 28 * 24 * 60 * 60 * 1000;
 const USAGE = "Usa `!tars mutea a @usuario por 10 minutos`, `!tars desmutea a @usuario`, " +
@@ -42,7 +42,7 @@ function parseModeration(text) {
   return { error: USAGE };
 }
 
-async function moderate(ctx, action, sendLog, textMutes) {
+async function moderate(ctx, action, sendLog, textMutes, { isStaff = isStaffMember } = {}) {
   if (!ctx.guild) return ctx.reply("Este comando solo está disponible dentro de un servidor.");
   if (action.error) return ctx.reply(action.error);
   const details = { ejecutor: ctx.user.username, ejecutor_id: ctx.user.id, objetivo_id: action.targetId, accion: action.type };
@@ -63,6 +63,8 @@ async function moderate(ctx, action, sendLog, textMutes) {
     if (target.id === ctx.user.id || target.id === ctx.guild.ownerId) {
       return deny("No puedes usar esta función sobre ti mismo ni sobre el dueño del servidor.");
     }
+    // Misma regla que los comandos del staff: solo el dueño modera a otro miembro del staff.
+    if (ctx.user.id !== ctx.guild.ownerId && isStaff(target, ctx.guild)) return deny("No puedes moderar a otro miembro del staff.");
     if (ctx.user.id !== ctx.guild.ownerId && actor.roles.highest.comparePositionTo(target.roles.highest) <= 0) {
       return deny("Solo puedes moderar a miembros con un rol inferior al tuyo.");
     }

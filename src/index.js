@@ -10,7 +10,8 @@ const { createOperationalLog } = require('./operationalLog');
 const { createFileStore } = require('./fileStore');
 const { createRecentContext } = require('./recentContext');
 const { createRequestLimits } = require('./requestLimits');
-const { activityVisibility, hasModeratorRole } = require('./accessPolicy');
+const { activityVisibility, hasModeratorRole, canReadHistory } = require('./accessPolicy');
+const { echoedViolation } = require('./replyGuard');
 const { createAI } = require('./aiClient');
 const { createAutoMod } = require('./autoMod');
 const { createStaffCommands } = require('./staffCommands');
@@ -79,6 +80,22 @@ const autoMod = createAutoMod({ client, complete: messages => moderationAI.compl
   isModerator: hasModeratorRole, ignoreChannelIds: logChannelIds, store: stateStore('TARS · Moderación automática · No borrar', 'tars-automod.json') });
 const autoModError = error => console.error('[automod]', error.message);
 const staffCommands = createStaffCommands({ autoMod, textMutes });
+// Un mute de texto también impide usar TARS, cuyas respuestas son públicas. /ayuda y /reset responden en privado.
+const PRIVATE_COMMANDS = new Set(['ayuda', 'reset']);
+const MUTED_REPLY = 'Tienes un mute de texto activo: no puedes usar TARS hasta que termine.';
+async function mutedFromTars(guild, userId, command) {
+  if (!guild || PRIVATE_COMMANDS.has(command)) return false;
+  try { return await textMutes.isMuted(guild.id, userId); }
+  catch (error) { console.error('[mute] No se pudo comprobar el mute de texto:', error.message); return false; }
+}
+const RULE_NAMES = { amenaza: 'una amenaza', respeto: 'insultos', contenido: 'contenido prohibido' };
+// Respuesta pública de la IA: no repite lo que la moderación automática habría marcado en un mensaje humano.
+async function publicReply(ctx, request, response) {
+  const rule = ctx.guild && echoedViolation(request, response);
+  if (!rule) return ctx.reply(response);
+  void autoMod.recordStaffAction(ctx.guild.id, `🤖 **TARS** no publicó una respuesta pedida por <@${ctx.user.id}> en <#${ctx.channel.id}> porque repetía ${RULE_NAMES[rule]}.`);
+  return ctx.reply('No voy a publicar eso. Reformula la petición sin insultos, amenazas ni contenido prohibido.');
+}
 client.on('voiceStateUpdate', (oldState, newState) => {
   void audit.voice(oldState, newState).catch(activityError);
   void activity.voice(oldState, newState).catch(activityError);
@@ -185,6 +202,9 @@ async function getActivityContext(guild, question, requesterId, responseChannelI
 }
 
 async function summarize(ctx, count) {
+  if (!await canReadHistory(ctx.guild, ctx.channel, ctx.user.id)) {
+    return ctx.reply('Necesitas Ver canal y Leer el historial de mensajes en este canal para pedir un resumen.');
+  }
   const messages = await ctx.channel.messages.fetch({ limit: count });
   const selected = [...messages.values()].reverse().filter(message => !message.author.bot && message.id !== ctx.messageId);
   const history = selected.map(message => `${message.author.username}: ${message.content}`).join("\n");
@@ -209,7 +229,7 @@ async function execute(ctx, command, argument) {
   if (command === 'tars' && !contentRequested && auditRequested(text)) return (ctx.privateReply || ctx.reply)(await getAuditReply(ctx.guild, text, { requesterId: ctx.user.id, channelId: ctx.channel.id }));
   if (command === 'borrar') return deleteMessages(ctx, text, { sendLog, clearContext: id => channelContext.delete(id) });
   const moderation = command === "tars" ? parseModeration(text) : null;
-  if (moderation) return moderate(ctx, moderation, sendLog, textMutes);
+  if (moderation) return moderate(ctx, moderation, sendLog, textMutes, { isStaff: autoMod.isStaff });
   const directReply = command === "tars" ? commandReply(text) : null;
   if (directReply) return ctx.reply(directReply);
   const isKick = command === "tars" && /^(?:tars[, ]+)?(?:por favor[, ]+)?(kick|expulsa|saca|bota|desconecta)\b/i.test(text);
@@ -229,7 +249,7 @@ async function execute(ctx, command, argument) {
     return ctx.reply(`**${role ? `Usuarios con el rol "${role.name}"` : "Usuarios conectados ahora"}:**\n` +
       (members.map(member => `- ${member.user.username}`).join("\n") || "Ninguno"));
   }
-  if (isKick) return disconnectMember(ctx, text, sendLog);
+  if (isKick) return disconnectMember(ctx, text, sendLog, { isStaff: autoMod.isStaff });
   if (isSummary) {
     if (!allowRequest(ctx.user.id, ctx.guild?.id)) return ctx.reply('Dame un momento antes de hacer otra consulta.');
     let count;
@@ -243,7 +263,7 @@ async function execute(ctx, command, argument) {
   if (contentRequested) {
     const knowledge = await channelKnowledge.read(ctx.guild, text, { requesterId: ctx.user.id, responseChannelId: ctx.channel.id });
     if (knowledge.reply) return ctx.reply(knowledge.reply);
-    return ctx.reply(await askAI(ctx.user.id, text, {
+    return publicReply(ctx, text, await askAI(ctx.user.id, text, {
       conversationId: conversationScope({ guildId: ctx.guild?.id, channelId: ctx.channel.id, userId: ctx.user.id }),
       context: knowledge.context, groundedContent: true,
     }));
@@ -251,11 +271,13 @@ async function execute(ctx, command, argument) {
   if (isMemberCountQuestion(text)) return ctx.reply(await serverMembers.reply(ctx.guild));
   const serverContext = await serverMembers.context(ctx.guild);
   const activityContext = await getActivityContext(ctx.guild, text, ctx.user.id, ctx.channel.id);
+  // Sin Leer historial en el canal, la IA no recibe los mensajes recientes que el solicitante no podría ver.
+  const visibleRecent = recent.length && await canReadHistory(ctx.guild, ctx.channel, ctx.user.id).catch(() => false) ? recent : [];
   const response = activityReply(activityContext, text, ctx.user.id) || await askAI(ctx.user.id, text, {
     conversationId: conversationScope({ guildId: ctx.guild?.id, channelId: ctx.channel.id, userId: ctx.user.id }),
-    context: `${serverContext}\n${activityContext}\nUsuario que pregunta: ${ctx.user.username} (${ctx.user.id}).\n\nContexto reciente del canal:\n${recent.join("\n")}`,
+    context: `${serverContext}\n${activityContext}\nUsuario que pregunta: ${ctx.user.username} (${ctx.user.id}).\n\nContexto reciente del canal:\n${visibleRecent.join("\n")}`,
   });
-  await ctx.reply(response);
+  await publicReply(ctx, text, response);
 }
 
 async function handleError(ctx, error) {
@@ -280,7 +302,8 @@ client.on("interactionCreate", async interaction => {
   }
   if (!interaction.isChatInputCommand() || !interaction.isRepliable()) return;
   if (!commands.some(command => command.name === interaction.commandName)) return;
-  const ephemeral = ["reset", "ayuda"].includes(interaction.commandName) ||
+  const muted = await mutedFromTars(interaction.guild, interaction.user.id, interaction.commandName);
+  const ephemeral = muted || PRIVATE_COMMANDS.has(interaction.commandName) ||
     interaction.commandName === 'tars' && !isContentQuestion(interaction.options.getString('mensaje') || '') && auditRequested(interaction.options.getString('mensaje') || '');
   const ctx = {
     user: interaction.user, guild: interaction.guild, channel: interaction.channel, messageId: interaction.id,
@@ -297,6 +320,7 @@ client.on("interactionCreate", async interaction => {
   return sendLog.withContext(ctx, async () => {
   try {
     await interaction.deferReply(ephemeral ? { flags: 64 } : {});
+    if (muted) return ctx.reply(MUTED_REPLY);
     const argument = interaction.commandName === 'borrar' ? `${interaction.options.getUser('usuario') ? `<@${interaction.options.getUser('usuario').id}> ` : ''}${interaction.options.getInteger('cantidad')}` :
       interaction.commandName === "resumir" ? interaction.options.getInteger("cantidad") :
       interaction.commandName === "usuarios" ? interaction.options.getString("rol") :
@@ -331,6 +355,7 @@ client.on("messageCreate", async message => {
   try {
     if (await confirmDelete(ctx, message.content, { sendLog, clearContext: id => channelContext.delete(id) })) return;
     if (!match) return;
+    if (await mutedFromTars(ctx.guild, ctx.user.id, match[1].toLowerCase())) return ctx.reply(MUTED_REPLY);
     if (["tars", "resumir", "usuarios"].includes(match[1].toLowerCase())) await message.channel.sendTyping();
     await execute(ctx, match[1].toLowerCase(), match[2]);
   } catch (error) { await handleError(ctx, error); }

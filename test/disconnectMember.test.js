@@ -9,7 +9,8 @@ function fixture(overrides = {}) {
   const actor = { id: '1', roles: { cache: new Map([['role', { id: overrides.roleId || 'allowed-role', name: 'Sigma' }]]),
     highest: { comparePositionTo: () => overrides.hierarchy ?? 1 } } };
   actor.roles.cache.some = fn => [...actor.roles.cache.values()].some(fn);
-  const target = { id: '2', manageable: overrides.manageable ?? true, user: { username: 'target' }, roles: { highest: {} },
+  const target = { id: '2', manageable: overrides.manageable ?? true, user: { username: 'target' },
+    roles: { highest: {}, cache: { some: fn => !!overrides.targetStaff && fn({ id: 'allowed-role' }) } },
     voice: { channelId: overrides.disconnected ? null : 'voice', disconnect: async reason => actions.push(reason) } };
   const me = { id: 'bot' };
   const channel = { id: 'voice', permissionsFor: member => ({ has: permission => {
@@ -47,6 +48,13 @@ test('disconnect denies equal or higher hierarchy, unmanageable targets, oneself
     const f = fixture(settings); await f.run(); assert.equal(f.actions.length, 0);
   }
   const self = fixture(); await self.run('saca a <@1>'); assert.equal(self.actions.length, 0);
+});
+
+test('only the owner can disconnect another staff member', async () => {
+  const f = fixture({ targetStaff: true }); await f.run();
+  assert.equal(f.actions.length, 0); assert.match(f.replies[0], /otro miembro del staff/);
+  const owner = fixture({ targetStaff: true, ownerId: '1' }); await owner.run();
+  assert.equal(owner.actions.length, 1);
 });
 
 test('owner bypasses configured moderator roles and actor hierarchy but still needs bot permissions', async () => {

@@ -5,6 +5,16 @@ function hasModeratorRole(member, guildId, env = process.env) {
   const ids = override?.length ? override : configured[guildId] || [];
   return ids.length > 0 && !!member?.roles?.cache?.some(role => ids.includes(role.id));
 }
+// Dueño, administradores y roles de moderación configurados. Solo el dueño modera a otro miembro del staff.
+function isStaffMember(member, guild, env = process.env) {
+  return !!member && (member.id === guild.ownerId || !!member.permissions?.has?.(P.Administrator) || hasModeratorRole(member, guild.id, env));
+}
+// Quien no puede leer el historial de un canal tampoco lo obtiene resumido ni como contexto de la IA.
+async function canReadHistory(guild, channel, userId) {
+  if (!guild) return true;
+  const member = await guild.members.fetch({ user: userId, force: true });
+  return !!channel?.permissionsFor?.(member)?.has([P.ViewChannel, P.ReadMessageHistory]);
+}
 async function canReadAudit(guild, userId) {
   if (!userId) return false;
   const [member] = await Promise.all([guild.members.fetch({ user: userId, force: true }), guild.roles.fetch()]);
@@ -39,4 +49,4 @@ async function activityVisibility(guild, requesterId, responseChannelId) {
     return !audience.permissionOverwrites?.cache?.some(overwrite => overwrite.deny.has(P.ViewChannel));
   };
 }
-module.exports = { hasModeratorRole, canReadAudit, activityVisibility };
+module.exports = { hasModeratorRole, isStaffMember, canReadHistory, canReadAudit, activityVisibility };

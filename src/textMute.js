@@ -158,7 +158,12 @@ function createTextMutes({ file = path.join(process.env.TARS_DATA_DIR || path.jo
     if (!records.some(record => record.guildId === guild.id && !record.restoring && record.expiresAt > now())) return;
     for (const channel of (await guild.channels.fetch()).values()) await syncChannel(channel);
   }
-  return { mute, unmute, sweep, syncChannel, syncGuild };
+  // Lectura sin cola: comprobar si alguien está silenciado no debe esperar a una restauración en curso.
+  async function isMuted(guildId, userId) {
+    if (!records) await serial(load);
+    return records.some(record => record.guildId === guildId && record.userId === userId && !record.restoring && record.expiresAt > now());
+  }
+  return { mute, unmute, isMuted, sweep, syncChannel, syncGuild };
 }
 
 module.exports = { createTextMutes, TEXT_PERMISSIONS };

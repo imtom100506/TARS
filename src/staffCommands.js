@@ -1,9 +1,18 @@
 const { SlashCommandBuilder, PermissionFlagsBits: P, InteractionContextType, ChannelType } = require('discord.js');
 const { parseDuration } = require('./moderation');
+const { BoundedMap } = require('./boundedMap');
 
-// Oculto para quien no tenga Moderar miembros; todos los roles de staff lo tienen. El código exige además el rol.
+// Cada comando exige el rol de staff y, además, el permiso de Discord de su acción: TARS no presta sus
+// propios permisos. El mismo permiso oculta el comando a quien no lo tiene.
+const REQUIRED = { ban: 'BanMembers', unban: 'BanMembers', kick: 'KickMembers', mute: 'ModerateMembers', unmute: 'ModerateMembers',
+  warn: 'ModerateMembers', advertencias: 'ModerateMembers', bloquear: 'ManageChannels', desbloquear: 'ManageChannels', 'modo-lento': 'ManageChannels' };
+const PERMISSION_NAMES = { BanMembers: 'Banear miembros', KickMembers: 'Expulsar miembros', ModerateMembers: 'Moderar miembros', ManageChannels: 'Gestionar canales' };
+// Los comandos de canal comprueban el permiso en el canal elegido, no en todo el servidor.
+const CHANNEL_COMMANDS = new Set(['bloquear', 'desbloquear', 'modo-lento']);
+// Freno ante una cuenta de staff comprometida: baneos y expulsiones por persona en una ventana corta.
+const SANCTION_LIMIT = 10, SANCTION_WINDOW_MS = 10 * 60000;
 const base = (name, description) => new SlashCommandBuilder().setName(name).setDescription(description)
-  .setDefaultMemberPermissions(P.ModerateMembers).setContexts(InteractionContextType.Guild);
+  .setDefaultMemberPermissions(P[REQUIRED[name]]).setContexts(InteractionContextType.Guild);
 const user = (description = 'Usuario') => option => option.setName('usuario').setDescription(description).setRequired(true);
 const reason = (required = false) => option => option.setName('motivo').setDescription('Motivo (queda registrado)').setMaxLength(400).setRequired(required);
 const TEXT_CHANNELS = [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildVoice, ChannelType.GuildForum];
@@ -30,10 +39,25 @@ const NAMES = new Set(DEFINITIONS.map(definition => definition.name));
 const LOCK_BITS = ['SendMessages', 'SendMessagesInThreads', 'CreatePublicThreads', 'CreatePrivateThreads'];
 const STAFF_BITS = ['SendMessages', 'SendMessagesInThreads'];
 const fail = message => Object.assign(new Error(message), { userFacing: true });
+// Rechazo que además queda registrado en el canal de moderación.
+const deny = (message, record) => Object.assign(fail(message), { record });
 const clip = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
-function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => autoMod.staffRoles(guildId) }) {
+function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => autoMod.staffRoles(guildId), now = Date.now }) {
   const isStaff = (member, guild) => member?.id === guild.ownerId || autoMod.isStaff(member, guild);
+  const sanctions = new BoundedMap(500);
+
+  function checkSanctionLimit(guild, actor, name, targetId) {
+    if (actor.id === guild.ownerId) return;
+    const key = `${guild.id}:${actor.id}`, time = now();
+    const recent = (sanctions.get(key) || []).filter(at => time - at < SANCTION_WINDOW_MS);
+    if (recent.length >= SANCTION_LIMIT) {
+      sanctions.set(key, recent);
+      throw deny(`Alcanzaste el límite de ${SANCTION_LIMIT} baneos o expulsiones en 10 minutos. Espera o pide al dueño que continúe.`,
+        `🚫 <@${actor.id}> alcanzó el límite de ${SANCTION_LIMIT} baneos/expulsiones en 10 minutos: **/${name}** sobre <@${targetId}> no se ejecutó.`);
+    }
+    sanctions.set(key, [...recent, time]);
+  }
 
   function checkTarget(guild, actor, member) {
     if (member.id === actor.id) throw fail('No puedes usar esto sobre ti mismo.');
@@ -58,9 +82,13 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
     await Promise.race([target.send({ content: text, allowedMentions: { parse: [] } }).catch(() => {}), new Promise(resolve => setTimeout(resolve, 5000).unref?.())]);
   }
 
-  function targetChannel(interaction) {
+  function targetChannel(interaction, actor) {
     const selected = interaction.options.getChannel('canal') || interaction.channel;
     if (!selected?.permissionOverwrites || selected.isThread?.()) throw fail('Elige un canal de texto, voz o foro del servidor (no un hilo).');
+    if (!selected.permissionsFor?.(actor)?.has([P.ViewChannel, P.ManageChannels])) {
+      throw deny('Necesitas Ver canal y Gestionar canales en ese canal.',
+        `⛔ <@${actor.id}> intentó usar **/${interaction.commandName}** en <#${selected.id}> sin Gestionar canales allí.`);
+    }
     return selected;
   }
 
@@ -86,6 +114,7 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
       }
       const existing = await guild.bans.fetch({ user: target.id, force: true }).catch(error => { if (error.code === 10026) return null; throw error; });
       if (existing) throw fail('Ese usuario ya está baneado.');
+      checkSanctionLimit(guild, actor, name, target.id);
       if (member) await notifyPrivately(target, `Has sido baneado de **${guild.name}**. Motivo: ${motivo}`);
       const days = interaction.options.getInteger('borrar_mensajes') ?? 0;
       await guild.members.ban(target.id, { reason: auditReason, deleteMessageSeconds: days * 86400 });
@@ -101,6 +130,7 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
       const member = await fetchMember(guild, target.id);
       checkTarget(guild, actor, member);
       if (!member.kickable) throw fail('TARS no puede expulsar a ese usuario por jerarquía de roles.');
+      checkSanctionLimit(guild, actor, name, target.id);
       await notifyPrivately(target, `Has sido expulsado de **${guild.name}**. Motivo: ${motivo}`);
       await member.kick(auditReason);
       const note = await acknowledged(target.id);
@@ -119,6 +149,8 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
     }
     if (name === 'unmute') {
       const member = await fetchMember(guild, target.id);
+      // Retirar un silencio sigue las mismas reglas que aplicarlo: nadie se lo quita a sí mismo ni a otro staff.
+      checkTarget(guild, actor, member);
       const results = [];
       if (member.isCommunicationDisabled()) {
         if (!member.moderatable) throw fail('TARS no puede modificar a ese usuario por jerarquía de roles.');
@@ -144,7 +176,7 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
         `• <t:${Math.floor(entry.time / 1000)}:R> — ${entry.by === 'TARS' ? 'TARS (automática)' : `<@${entry.by}>`}: ${clip(entry.reason || 'sin detalle', 200)}`).join('\n');
     }
     if (name === 'bloquear') {
-      const selected = targetChannel(interaction);
+      const selected = targetChannel(interaction, actor);
       const locks = autoMod.locks();
       if (locks[selected.id]) throw fail('Ese canal ya está bloqueado. Usa /desbloquear.');
       const snapshot = id => {
@@ -152,11 +184,19 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
         return { id, existed: !!overwrite, bits: Object.fromEntries(LOCK_BITS.map(bit => [bit, overwrite?.allow.has(P[bit]) ? true : overwrite?.deny.has(P[bit]) ? false : null])) };
       };
       const roles = staffRoleIds(guild.id).filter(id => guild.roles.cache.has(id));
+      // Un rol o miembro con permiso explícito de escribir anularía el bloqueo de @everyone: se neutraliza también.
+      const others = [...selected.permissionOverwrites.cache.values()].filter(overwrite => overwrite.id !== guild.id &&
+        !roles.includes(overwrite.id) && LOCK_BITS.some(bit => overwrite.allow.has(P[bit])));
       // Guardar el estado anterior antes de tocar nada para poder restaurarlo exactamente.
-      locks[selected.id] = { guildId: guild.id, targets: [snapshot(guild.id), ...roles.map(snapshot)] };
+      locks[selected.id] = { guildId: guild.id, targets: [snapshot(guild.id), ...roles.map(snapshot),
+        ...others.map(overwrite => ({ ...snapshot(overwrite.id), type: overwrite.type }))] };
       await autoMod.saveState();
       try {
         for (const id of roles) await selected.permissionOverwrites.edit(id, Object.fromEntries(STAFF_BITS.map(bit => [bit, true])), { type: 0, reason: auditReason });
+        for (const overwrite of others) {
+          await selected.permissionOverwrites.edit(overwrite.id, Object.fromEntries(LOCK_BITS.filter(bit => overwrite.allow.has(P[bit])).map(bit => [bit, null])),
+            { type: overwrite.type, reason: auditReason });
+        }
         await selected.permissionOverwrites.edit(guild.id, Object.fromEntries(LOCK_BITS.map(bit => [bit, false])), { type: 0, reason: auditReason });
       } catch (error) {
         await restoreLock(selected, locks[selected.id], auditReason).catch(() => {});
@@ -169,7 +209,7 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
         `🔒 **/bloquear** · ${by} bloqueó <#${selected.id}> · motivo: ${motivo}`);
     }
     if (name === 'desbloquear') {
-      const selected = targetChannel(interaction);
+      const selected = targetChannel(interaction, actor);
       const locks = autoMod.locks();
       if (!locks[selected.id]) throw fail('Ese canal no fue bloqueado con /bloquear.');
       await restoreLock(selected, locks[selected.id], auditReason);
@@ -179,7 +219,7 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
       return finish(`🔓 <#${selected.id}> desbloqueado.`, `🔓 **/desbloquear** · ${by} desbloqueó <#${selected.id}>`);
     }
     if (name === 'modo-lento') {
-      const selected = targetChannel(interaction);
+      const selected = targetChannel(interaction, actor);
       if (typeof selected.setRateLimitPerUser !== 'function') throw fail('Ese canal no admite modo lento.');
       const seconds = interaction.options.getInteger('segundos');
       await selected.setRateLimitPerUser(seconds, auditReason);
@@ -193,7 +233,8 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
     for (const target of lock.targets) {
       const current = selected.permissionOverwrites.cache.get(target.id);
       if (!current) continue;
-      await selected.permissionOverwrites.edit(target.id, target.bits, { type: 0, reason: auditReason });
+      // Los bloqueos anteriores a este cambio solo guardaban roles (tipo 0).
+      await selected.permissionOverwrites.edit(target.id, target.bits, { type: target.type ?? 0, reason: auditReason });
       const remaining = selected.permissionOverwrites.cache.get(target.id);
       if (!target.existed && remaining && remaining.allow.bitfield === 0n && remaining.deny.bitfield === 0n) {
         await selected.permissionOverwrites.delete(target.id, auditReason);
@@ -212,11 +253,19 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
         await autoMod.recordStaffAction(guild.id, `⛔ <@${actor.id}> intentó usar **/${interaction.commandName}** sin rol de staff.`);
         return reply('Este comando es solo para el staff (Líder, Admin y rangos de moderación).');
       }
+      const permission = REQUIRED[interaction.commandName];
+      if (permission && !CHANNEL_COMMANDS.has(interaction.commandName) && !actor.permissions.has(P[permission])) {
+        throw deny(`Necesitas el permiso «${PERMISSION_NAMES[permission]}» de Discord para usar /${interaction.commandName}.`,
+          `⛔ <@${actor.id}> intentó usar **/${interaction.commandName}** sin el permiso ${PERMISSION_NAMES[permission]}.`);
+      }
       const motivo = (interaction.options.getString('motivo') || 'Sin motivo indicado').trim();
       const auditReason = clip(`${motivo} — por ${interaction.user.username} (${interaction.user.id}) vía TARS`, 500);
       return reply(await run(interaction, guild, actor, motivo, auditReason));
     } catch (error) {
-      if (error.userFacing) return reply(error.message);
+      if (error.userFacing) {
+        if (error.record) await autoMod.recordStaffAction(guild.id, error.record).catch(() => {});
+        return reply(error.message);
+      }
       console.error('[staff]', interaction.commandName, error.message);
       await autoMod.recordStaffAction(guild.id, `❌ **/${interaction.commandName}** de <@${interaction.user.id}> falló (código ${error.code || 'desconocido'}).`).catch(() => {});
       if (error.code === 50013 || error.code === 50001) return reply('Discord rechazó la acción. Revisa los permisos y la jerarquía del rol de TARS.');

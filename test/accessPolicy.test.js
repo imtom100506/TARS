@@ -47,3 +47,18 @@ test('authorization uses exact role IDs and refreshed audit permissions', async 
   f.member.permissions.has = () => false; assert.equal(await canReadAudit(f.g, 'u'), false);
   assert.equal(await canReadAudit(f.g), false);
 });
+
+test('staff membership covers owner, administrators and configured roles; history needs both permissions', async () => {
+  const { isStaffMember, canReadHistory } = require('../src/accessPolicy');
+  const guild = { id: 'g', ownerId: 'o', members: { fetch: async ({ user, force }) => { assert.equal(force, true); return { id: user }; } } };
+  const env = { TARS_MODERATOR_ROLE_IDS: 'mod' };
+  assert.equal(isStaffMember({ id: 'o' }, guild, env), true);
+  assert.equal(isStaffMember({ id: 'a', permissions: { has: bit => bit === P.Administrator } }, guild, env), true);
+  assert.equal(isStaffMember({ id: 'm', roles: { cache: { some: fn => fn({ id: 'mod' }) } } }, guild, env), true);
+  assert.equal(isStaffMember({ id: 'u', roles: { cache: { some: () => false } } }, guild, env), false);
+  assert.equal(isStaffMember(null, guild, env), false);
+  assert.equal(await canReadHistory(null, {}, 'u'), true, 'DMs have no channel permissions to check');
+  const channel = canRead => ({ permissionsFor: () => ({ has: list => { assert.deepEqual(list, [P.ViewChannel, P.ReadMessageHistory]); return canRead; } }) });
+  assert.equal(await canReadHistory(guild, channel(true), 'u'), true);
+  assert.equal(await canReadHistory(guild, channel(false), 'u'), false);
+});

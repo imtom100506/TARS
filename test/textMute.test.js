@@ -152,3 +152,16 @@ test("mute journals all channels in one write and avoids redundant permission up
   assert.equal(f.edits.length, 10);
   assert.equal(writes, 2);
 });
+test('isMuted reports only active mutes, also after a restart', async () => {
+  const f = fixture();
+  f.addChannel("c1");
+  const service = f.service();
+  assert.equal(await service.isMuted("g", "u"), false);
+  await service.mute(f.guild, "u", 10000, "test");
+  assert.equal(await service.isMuted("g", "u"), true);
+  assert.equal(await service.isMuted("g", "other"), false);
+  assert.equal(await service.isMuted("other-guild", "u"), false);
+  assert.equal(await f.service().isMuted("g", "u"), true, "A restarted process reads the persisted record");
+  f.advance(10001);
+  assert.equal(await service.isMuted("g", "u"), false);
+});
