@@ -10,7 +10,9 @@ const { createOperationalLog } = require('./operationalLog');
 const { createFileStore } = require('./fileStore');
 const { createRecentContext } = require('./recentContext');
 const { createRequestLimits } = require('./requestLimits');
-const { activityVisibility } = require('./accessPolicy');
+const { activityVisibility, hasModeratorRole } = require('./accessPolicy');
+const { createAI } = require('./aiClient');
+const { createAutoMod } = require('./autoMod');
 const { disconnectMember } = require('./disconnectMember');
 const { HELP, commandReply } = require("./botCapabilities");
 const { parseModeration, moderate } = require("./moderation");
@@ -60,6 +62,21 @@ const rate = (key, fallback) => { const value = Number(process.env[key]); return
 const budget = createUsageBudget({ minuteRequests: rate('TARS_LLM_REQUESTS_PER_MINUTE', 6), store: muteStateChannel ? createDiscordMuteStore(client, muteStateChannel,
   global.fetch, 'TARS · Presupuesto IA · No borrar', 'tars-usage.json') : createFileStore(path.join(process.env.TARS_DATA_DIR || path.join(__dirname, '..', 'data'), 'usage.json')) });
 setBudget(budget);
+// La moderación automática usa su propio proveedor y presupuesto para no agotar las respuestas de chat.
+const stateStore = (marker, file) => muteStateChannel ? createDiscordMuteStore(client, muteStateChannel, global.fetch, marker, file)
+  : createFileStore(path.join(process.env.TARS_DATA_DIR || path.join(__dirname, '..', 'data'), file));
+const moderationAI = createAI({ systemPrompt: '', spacingMs: 3000 });
+moderationAI.setBudget(createUsageBudget({ minuteRequests: 4, dailyRequests: 300,
+  dailyTokens: Number(process.env.TARS_AUTOMOD_DAILY_TOKENS) > 0 ? Number(process.env.TARS_AUTOMOD_DAILY_TOKENS) : 90000,
+  store: stateStore('TARS · Presupuesto moderación · No borrar', 'tars-automod-usage.json') }));
+const logChannelIds = guildId => {
+  let mapped;
+  try { mapped = JSON.parse(process.env.TARS_LOG_CHANNELS || '{}')[guildId]; } catch { mapped = null; }
+  return [process.env.LOG_CHANNEL_ID, process.env.TARS_STATE_CHANNEL_ID, mapped].filter(Boolean);
+};
+const autoMod = createAutoMod({ client, complete: messages => moderationAI.complete(messages), sendLog,
+  isModerator: hasModeratorRole, ignoreChannelIds: logChannelIds, store: stateStore('TARS · Moderación automática · No borrar', 'tars-automod.json') });
+const autoModError = error => console.error('[automod]', error.message);
 client.on('voiceStateUpdate', (oldState, newState) => {
   void audit.voice(oldState, newState).catch(activityError);
   void activity.voice(oldState, newState).catch(activityError);
@@ -123,6 +140,7 @@ client.once("ready", async () => {
   };
   await checkBudget();
   await restoreMutes();
+  await autoMod.start().catch(autoModError);
   for (const guild of client.guilds.cache.values()) {
     try { await textMutes.syncGuild(guild); }
     catch (error) { health.mutes = 0; void sendLog("mute_texto_error", { servidor_id: guild.id, error: error.message }); }
@@ -253,6 +271,7 @@ async function handleError(ctx, error) {
 }
 
 client.on("interactionCreate", async interaction => {
+  if (interaction.isButton?.()) return void autoMod.handleInteraction(interaction).catch(autoModError);
   if (!interaction.isChatInputCommand() || !interaction.isRepliable()) return;
   if (!commands.some(command => command.name === interaction.commandName)) return;
   const ephemeral = ["reset", "ayuda"].includes(interaction.commandName) ||
@@ -284,6 +303,7 @@ client.on("interactionCreate", async interaction => {
 client.on("messageCreate", async message => {
   if (message.author.bot) return;
   if (message.guild) await activity.message(message).catch(activityError);
+  if (message.guild) void autoMod.handleMessage(message).catch(autoModError);
   channelContext.add(message.channel.id, message.author.id, `${message.author.username}: ${message.content}`);
   const match = message.content.trim().match(/^!(tars|reset|ping|ayuda|resumir|usuarios|borrar)(?:\s+([\s\S]*))?$/i);
   const ctx = {
@@ -309,6 +329,13 @@ client.on("messageCreate", async message => {
     await execute(ctx, match[1].toLowerCase(), match[2]);
   } catch (error) { await handleError(ctx, error); }
   });
+});
+
+// Un mensaje editado se vuelve a revisar: nadie puede escribir algo normal y cambiarlo después.
+client.on("messageUpdate", (before, after) => {
+  if (!after.guild || after.author?.bot || before.content === after.content) return;
+  void (after.partial ? after.fetch() : Promise.resolve(after))
+    .then(message => autoMod.handleMessage(message, { edited: true })).catch(autoModError);
 });
 
 process.on("unhandledRejection", error => {

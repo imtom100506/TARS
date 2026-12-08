@@ -146,7 +146,14 @@ function createAI({ systemPrompt, env = process.env, fetchImpl = global.fetch,
     // Includes queued requests as well as active requests.
     for (const turn of turns) if (turn.userId === userId) turn.cleared = true;
   }
-  return { askAI, clearHistory, setBudget: value => { budget = value; } };
+  // Generación directa sin personalidad, memoria ni recorte: usada por la moderación automática.
+  async function complete(messages, { signal } = {}) {
+    if (pending >= 8) throw Object.assign(new Error('Cola de IA llena.'), { code: 'AI_BUSY' });
+    pending++;
+    try { return await generate(messages, signal); }
+    finally { pending--; }
+  }
+  return { askAI, clearHistory, complete, setBudget: value => { budget = value; } };
 }
 
 module.exports = { createAI, retryAfter };

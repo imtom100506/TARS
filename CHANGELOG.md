@@ -1,5 +1,16 @@
 # Changelog de TARS
 
+## 2026-12-08
+
+- Moderación automática del chat: filtro local en cada mensaje y edición, y revisión
+  con IA del contexto (amenazas o insultos mutuos, varias reglas a la vez).
+- Respeto: advertencia en el canal, conteo (3 en 7 días = reincidencia) y aviso al staff.
+  Orden: solo advertencia. Contenido: borrado y aviso. Publicidad: borra invitaciones
+  de Discord a otros servidores. Amenazas: alerta urgente con botones; sin respuesta en
+  5 minutos, timeout de 28 días a quienes amenazaron.
+- Configuración en `config/automod.json`; presupuesto de IA propio
+  (`TARS_AUTOMOD_DAILY_TOKENS`, 90 000 por defecto).
+
 ## 2026-11-10
 
 - Consultas bajo demanda de noticias y cursos en sus foros configurados, con
