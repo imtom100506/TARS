@@ -8,8 +8,6 @@ en Render; configura los secretos y opciones indicados en `.env.example`.
 No necesita una computadora personal encendida. Una sola instancia por token.
 
 Al conectarse, muestra una actividad de tipo Observando: «Ayudando a la comunidad».
-Al iniciar también sincroniza la descripción de su aplicación en Discord:
-«Conversación, resúmenes y moderación para la comunidad.»
 Reinicia o redespliega el bot para aplicar estos cambios.
 
 `!borrar 10` borra mensajes del canal; `!borrar @usuario 10` filtra por autor.

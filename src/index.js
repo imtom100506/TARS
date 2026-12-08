@@ -177,13 +177,6 @@ client.once("ready", async () => {
   } catch (error) {
     console.error("Error registrando comandos:", error.message);
   }
-  try {
-    const description = 'Conversación, resúmenes y moderación para la comunidad.';
-    const application = await client.application.fetch();
-    if (application.description !== description) await application.edit({ description });
-  } catch (error) {
-    console.error('No se pudo actualizar la descripción de TARS:', error.message);
-  }
 });
 
 client.on("channelCreate", channel => {
