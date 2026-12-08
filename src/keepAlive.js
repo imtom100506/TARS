@@ -1,8 +1,15 @@
 const { createServer } = require("node:http");
+const { legalPage } = require("./legalPages");
 
 function keepAlive(port = process.env.PORT || 3000, { ready = () => false } = {}) {
   const server = createServer((req, res) => {
-    const route = req.url.split("?")[0];
+    const route = req.url.split("?")[0].replace(/(.)\/+$/, "$1");
+    const legal = ["GET", "HEAD"].includes(req.method) ? legalPage(route) : null;
+    if (legal) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=3600",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'", "X-Content-Type-Options": "nosniff" });
+      return void res.end(req.method === "HEAD" ? undefined : legal);
+    }
     const found = ['/', '/live', '/ready'].includes(route) && ["GET", "HEAD"].includes(req.method);
     let available = false;
     try { available = ready() === true; } catch { /* Fail closed. */ }

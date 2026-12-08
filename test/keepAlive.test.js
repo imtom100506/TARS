@@ -18,6 +18,26 @@ test("native HTTP health endpoint supports GET/HEAD and rejects other paths", as
   assert.equal((await fetch(url, { method: "POST" })).status, 404);
 });
 
+test('serves the public Terms of Service and Privacy Policy pages required by Discord', async t => {
+  const server = keepAlive(0);
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}`;
+  for (const [route, title] of [['/terminos', 'Condiciones del Servicio'], ['/terms/', 'Condiciones del Servicio'],
+    ['/privacidad', 'Política de Privacidad'], ['/privacy?x=1', 'Política de Privacidad']]) {
+    const response = await fetch(url + route);
+    assert.equal(response.status, 200, route);
+    assert.match(response.headers.get('content-type'), /^text\/html/);
+    const html = await response.text();
+    assert.match(html, new RegExp(`<h1>${title}</h1>`));
+    assert.doesNotMatch(html, /\$\{|undefined/);
+  }
+  const head = await fetch(url + '/privacidad', { method: 'HEAD' });
+  assert.equal(head.status, 200); assert.equal(await head.text(), '');
+  assert.equal((await fetch(url + '/privacidad', { method: 'POST' })).status, 404);
+  assert.equal((await fetch(url + '/', { method: 'GET' })).status, 200);
+});
+
 test('readiness fails closed until dependencies recover, while liveness stays available', async t => {
   let ready = false;
   const server = keepAlive(0, { ready: () => { if (ready === 'error') throw Error('storage'); return ready; } });
