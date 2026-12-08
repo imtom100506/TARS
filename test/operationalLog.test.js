@@ -54,3 +54,19 @@ test('parallel request contexts stay isolated and configured destinations are va
   })));
   assert.equal(sent.length, 2); for (const [id, content] of sent) assert.match(content, new RegExp(`usuario_id: ${id}\\nservidor_id: ${id}`));
 });
+
+test('process-wide events reach only LOG_CHANNEL_ID, never a per-guild map or a DM context', async () => {
+  const sent = [], fetched = [];
+  const client = { channels: { fetch: async id => { fetched.push(id); return { guildId: '100', isTextBased: () => true, send: async p => sent.push(p) }; } } };
+  const log = createOperationalLog(client, { LOG_CHANNEL_ID: '300', TARS_LOG_CHANNELS: '{"100":"500"}' });
+  await log('conexion', { bot: 'TARS#0001', servidores: 2 });
+  assert.deepEqual(fetched, ['300']);
+  assert.match(sent[0].content, /conexion\nservidores: 2\nservidor_id: 100/);
+  assert.doesNotMatch(sent[0].content, /TARS#0001/);
+  await log('otro_evento', {});
+  await log.withContext({ guild: null }, () => log('error_fatal', {}));
+  assert.equal(sent.length, 1);
+  const unset = createOperationalLog(client, {});
+  await unset('conexion', {});
+  assert.equal(sent.length, 1);
+});

@@ -65,9 +65,11 @@ client.on('voiceStateUpdate', (oldState, newState) => {
   void activity.voice(oldState, newState).catch(activityError);
 });
 async function shutdown() {
+  // Save while the Discord client can still upload the state attachment; never wait indefinitely.
+  const timeout = new Promise(resolve => setTimeout(resolve, 10000).unref());
+  await Promise.race([activity.flush().catch(activityError), timeout]);
   radarPresence?.stop();
   client.destroy();
-  await activity.flush().catch(activityError);
   process.exit(0);
 }
 process.once('SIGTERM', shutdown);
@@ -195,6 +197,8 @@ async function execute(ctx, command, argument) {
     return ctx.reply("Este comando solo está disponible dentro de un servidor.");
   }
   if (command === "usuarios") {
+    // Each listing downloads every member; share the per-user/per-server limits of other costly queries.
+    if (!allowRequest(ctx.user.id, ctx.guild.id)) return ctx.reply('Dame un momento antes de hacer otra consulta.');
     await ctx.guild.members.fetch();
     void sendLog("usuarios", { usuario: ctx.user.username, filtro: text || "conectados" });
     const role = text ? ctx.guild.roles.cache.find(role => role.name.toLowerCase() === text.toLowerCase()) : null;
@@ -316,7 +320,7 @@ client.on("error", error => {
   void sendLog("error_fatal", { error: error.message });
 });
 
-keepAlive(undefined, { ready: () => client.isReady() && Date.now() - health.activity < 120000 && Date.now() - health.mutes < 15000 && Date.now() - health.budget < 120000 });
+keepAlive(undefined, { ready: () => client.isReady() && Date.now() - health.activity < 120000 && Date.now() - health.mutes < 30000 && Date.now() - health.budget < 120000 });
 client.login(process.env.DISCORD_TOKEN).catch(error => {
   console.error("Error al conectar con Discord:", error.message);
   process.exit(1);

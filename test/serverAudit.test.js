@@ -10,7 +10,8 @@ function fixture({ allowed = true, requesterAllowed = true, maxPages = 10 } = {}
   const activity = createServerActivity({ store, now: () => at });
   const g = { id: 'g', roles: { fetch: async () => new Collection() }, members: { fetchMe: async () => ({ permissions: { has: () => allowed } }), fetch: async request => { assert.equal(request.force, true); return { permissions: { has: () => requesterAllowed } }; }, cache: new Map([
     ['1', { displayName: 'Tom' }], ['2', { displayName: 'Ana' }],
-  ]) }, channels: { cache: new Map([['c1', { name: 'Charla Chill 1' }], ['c2', { name: 'Charla Chill 2' }]]) },
+  ]) }, channels: { cache: new Map([['c1', { name: 'Charla Chill 1' }], ['c2', { name: 'Charla Chill 2' }], ['c3', { name: 'Sala privada' }]]
+    .map(([id, channel]) => [id, { ...channel, permissionsFor: () => ({ has: () => id !== 'c3' }) }])) },
     fetchAuditLogs: async () => { calls++; if (fail) throw Error('network'); return { entries }; } };
   const audit = createServerAudit({ activity, now: () => at, maxPages });
   const entry = (id, action, extra = {}) => ({ id, action, createdTimestamp: at, executorId: '1', targetId: '2', changes: [], ...extra });
@@ -56,6 +57,17 @@ test('voice joins/leaves/moves and self/server mute changes are independent of a
   const restored = createServerActivity({ store: f.store });
   assert.equal((await restored.events('g')).length, 5);
   assert.deepEqual(await restored.events('other'), []);
+});
+test('voice events from channels the requester cannot see are never disclosed', async () => {
+  const f = fixture();
+  const state = (channelId, id = '2') => ({ id, guild: f.g, member: { user: { bot: false } }, channelId, selfMute: false, serverMute: false, selfDeaf: false, serverDeaf: false });
+  await f.audit.voice(state(null), state('c3'));
+  await f.audit.voice(state('c3'), state('c1'));
+  await f.audit.voice(state(null, '1'), state('c2', '1'));
+  const reply = await f.audit.reply(f.g, 'muestra auditoría');
+  assert.doesNotMatch(reply, /Sala privada/);
+  assert.match(reply, /Tom entró a Charla Chill 2/);
+  assert.doesNotMatch(reply, /Ana/);
 });
 test('missing permission and REST failure are explicit without inventing empty audit history', async () => {
   const denied = fixture({ allowed: false });

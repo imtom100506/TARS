@@ -33,11 +33,4 @@ function splitResponse(text, limit = 1900) {
   return chunks.length ? chunks : ["No recibí una respuesta. Intenta de nuevo."];
 }
 
-function appendContext(history, line, maxCharacters = 4000) {
-  history.push(String(line).slice(-maxCharacters));
-  let characters = history.reduce((sum, item) => sum + item.length + 1, -1);
-  while (history.length > 50 || characters > maxCharacters) characters -= history.shift().length + 1;
-  return history;
-}
-
-module.exports = { summaryCount, countFromText, mentionedUserId, splitResponse, appendContext };
+module.exports = { summaryCount, countFromText, mentionedUserId, splitResponse };

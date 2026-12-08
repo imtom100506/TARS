@@ -3,9 +3,8 @@ const { day, period } = require('./serverActivity');
 const { hourlyQuery } = require('./activityHours');
 const { canReadAudit } = require('./accessPolicy');
 const { BoundedMap } = require('./boundedMap');
-const { isVoiceEndQuestion } = require('./activityQuery');
+const { isVoiceEndQuestion, normalize } = require('./activityQuery');
 const clean = text => String(text || '').replace(/[\r\n]/g, ' ').slice(0, 180);
-const normalize = text => String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function auditRequested(text) {
   if (isVoiceEndQuestion(text)) return false;
   const q = normalize(text);
@@ -120,9 +119,14 @@ function createServerAudit({ activity, now = Date.now, maxPages = 10, refreshMs 
     const requestKey = `${g.id}:${requesterId}`, previousRequest = requests.get(requestKey);
     if (previousRequest !== undefined && now() - previousRequest < requestMs) return 'Espera unos segundos antes de consultar otra vez la auditoría.';
     requests.set(requestKey, now());
+    let requester;
     try {
       if (!await canReadAudit(g, requesterId)) return 'Necesitas el permiso Ver registro de auditoría para consultar estos datos.';
+      requester = await g.members.fetch({ user: requesterId, force: true });
     } catch { return 'No pude comprobar tus permisos para consultar la auditoría. Inténtalo de nuevo.'; }
+    // Voice events are TARS's own observations, not Discord audit entries: only show channels the requester can see.
+    const canSee = id => !!g.channels?.cache.get(id)?.permissionsFor?.(requester)?.has(P.ViewChannel);
+    const visibleVoice = e => e.source !== 'voice' || [e.from, e.to].filter(Boolean).every(canSee);
     const q = normalize(question);
     let from, to;
     try {
@@ -150,7 +154,7 @@ function createServerAudit({ activity, now = Date.now, maxPages = 10, refreshMs 
       if (/salio|salidas/.test(q)) return e.kind === 'leave';
       return true;
     };
-    rows = rows.filter(matches).filter(e => !mentions.length || mentions.includes(e.targetId) || mentions.includes(e.actorId) ||
+    rows = rows.filter(matches).filter(visibleVoice).filter(e => !mentions.length || mentions.includes(e.targetId) || mentions.includes(e.actorId) ||
       (!e.targetId && [A.MemberMove, A.MemberDisconnect].includes(e.action)));
     rows.sort((a, b) => b.at - a.at);
     return [status, rows.length ? 'Lo más reciente que encontré:\n' + rows.slice(0, 8).map(e => describe(e, g)).join('\n') :

@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { BoundedMap } = require("../src/boundedMap");
-const { appendContext } = require("../src/commandUtils");
+const { createRecentContext } = require("../src/recentContext");
 
 test("bounded cache evicts the least recently used entry and handles updates", () => {
   const cache = new BoundedMap(2);
@@ -18,12 +18,14 @@ test("bounded cache evicts the least recently used entry and handles updates", (
 });
 
 test("channel context retains recent messages within count and character limits", () => {
-  const history = [];
-  for (let i = 0; i < 100; i++) appendContext(history, `mensaje ${i}`);
-  assert.equal(history.length, 50);
-  assert.equal(history.at(-1), "mensaje 99");
-  appendContext(history, "x".repeat(10000));
-  assert.equal(history.join("\n").length, 4000);
-  appendContext(history, "último mensaje");
-  assert.deepEqual(history, ["último mensaje"]);
+  const context = createRecentContext();
+  for (let i = 0; i < 100; i++) context.add("c", i % 2 ? "a" : "b", `mensaje ${i}`);
+  assert.equal(context.get("c").length, 15);
+  assert.equal(context.get("c").at(-1), "mensaje 99");
+  context.add("c", "a", "x".repeat(10000));
+  assert.equal(context.get("c").at(-1).length, 500);
+  context.clearUser("a");
+  assert.ok(context.get("c").every(text => Number(text.split(" ")[1]) % 2 === 0));
+  context.delete("c");
+  assert.deepEqual(context.get("c"), []);
 });

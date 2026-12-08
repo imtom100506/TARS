@@ -1,6 +1,8 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const IDS = new Set(['servidor_id', 'canal_id', 'usuario_id', 'ejecutor_id', 'objetivo_id']);
-const COUNTS = new Set(['cantidad', 'duracion_ms', 'solicitados', 'borrados']);
+const COUNTS = new Set(['cantidad', 'duracion_ms', 'solicitados', 'borrados', 'servidores']);
+// Process-wide events have no guild of their own; they go only to LOG_CHANNEL_ID.
+const PROCESS_TYPES = new Set(['conexion', 'error_fatal']);
 const TAGS = new Set(['accion', 'comando', 'codigo', 'resultado']);
 const validId = value => typeof value === 'string' && /^\d{1,22}$/.test(value);
 function metadata(key, value) {
@@ -30,17 +32,19 @@ function createOperationalLog(client, env = process.env) {
     const ctx = context.getStore();
     // A DM must never reach a guild, even if an inner service supplies a guild ID.
     if (ctx && !ctx.guildId) return;
-    const guildId = ctx?.guildId || data.servidor_id;
-    if (!validId(guildId) || !/^[a-z][a-z0-9_]{0,63}$/i.test(type) || pending >= 50) return;
+    const processLevel = !ctx && data.servidor_id === undefined && PROCESS_TYPES.has(type);
+    let guildId = ctx?.guildId || data.servidor_id;
+    if ((!processLevel && !validId(guildId)) || !/^[a-z][a-z0-9_]{0,63}$/i.test(type) || pending >= 50) return;
     let destinations;
     try { destinations = JSON.parse(env.TARS_LOG_CHANNELS || '{}'); } catch { return; }
     if (!destinations || typeof destinations !== 'object' || Array.isArray(destinations)) return;
-    const channelId = destinations[guildId] || env.LOG_CHANNEL_ID;
+    const channelId = processLevel ? env.LOG_CHANNEL_ID : destinations[guildId] || env.LOG_CHANNEL_ID;
     if (!validId(channelId)) return;
     pending++;
     try {
       const channel = await client.channels.fetch(channelId);
-      if (channel?.guildId !== guildId || !channel.isTextBased() || !channel.send) return;
+      if (processLevel) guildId = channel?.guildId;
+      if (!validId(guildId) || channel?.guildId !== guildId || !channel.isTextBased() || !channel.send) return;
       const fields = Object.entries({ ...data, servidor_id: guildId }).map(([key, value]) => [key, metadata(key, value)])
         .filter(([, value]) => value !== null).map(([key, value]) => `${key}: ${value}`).join('\n');
       const content = type === 'mensaje'

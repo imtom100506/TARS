@@ -1,7 +1,6 @@
 // Metric answers are rendered from counters, not rewritten or rounded by an LLM.
-const normalize = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const { naturalActivity, asksAboutSelf } = require('./naturalActivity');
-const { isActivityQuestion } = require('./activityQuery');
+const { isActivityQuestion, normalize } = require('./activityQuery');
 const { voiceEndReply } = require('./voiceEnd');
 function duration(ms) {
   if (ms > 0 && ms < 1000) return 'menos de 1 s';

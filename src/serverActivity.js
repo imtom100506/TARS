@@ -1,7 +1,8 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { HOUR, hourKey, hourLabel, hourlyQuery } = require('./activityHours');
-const { isVoiceEndQuestion } = require('./activityQuery');
+const { isVoiceEndQuestion, normalize: normalizeText } = require('./activityQuery');
+const EXPLICIT_PERIOD = /\b(?:hoy|ayer|anteayer|anoche|anteanoche|semana|mes|dias?|histor\w*|madrugada|tarde|noche)\b|\d{4}-\d{2}-\d{2}|\ba las\s+\d|\b(?:de|entre|desde)(?: las)?\s+\d/;
 const { voiceEndObservation } = require('./voiceEnd');
 
 const MARKER = 'TARS · Actividad del servidor · No borrar';
@@ -84,7 +85,12 @@ function createServerActivity({ store, now = Date.now, dailyRetentionDays = Numb
     for (const g of Object.values(data.guilds)) {
       for (const date of Object.keys(g.days)) if (date < cutoff) delete g.days[date];
       for (const hour of Object.keys(g.hours || {})) if (day(Number(hour)) < cutoff) delete g.hours[hour];
-      if (g.events) g.events = g.events.filter(e => e.at >= eventCutoff).sort((a, b) => a.at - b.at).slice(-5000);
+      if (g.events) {
+        // Separate caps: frequent voice changes (e.g. self-mute toggles) must not evict audit history.
+        const recent = g.events.filter(e => e.at >= eventCutoff).sort((a, b) => a.at - b.at);
+        g.events = [...recent.filter(e => e.source === 'audit').slice(-5000), ...recent.filter(e => e.source !== 'audit').slice(-5000)]
+          .sort((a, b) => a.at - b.at);
+      }
     }
   }
   function guild(id, time = now()) {
@@ -207,8 +213,10 @@ function createServerActivity({ store, now = Date.now, dailyRetentionDays = Numb
       if (!g) return '';
       const time = now();
       checkpoint(time);
-      const record = guild(g.id), today = day(time), [from, to] = period(question, today);
-      const hourly = hourlyQuery(question, from, to, today);
+      // "¿Hasta qué hora se quedaron?" without a day means the usual night window (20:00–06:00).
+      const periodQuestion = isVoiceEndQuestion(question) && !EXPLICIT_PERIOD.test(normalizeText(question)) ? `${question} anoche` : question;
+      const record = guild(g.id), today = day(time), [from, to] = period(periodQuestion, today);
+      const hourly = hourlyQuery(periodQuestion, from, to, today);
       const visible = channelId => {
         if (!canViewChannel) return true;
         const channel = g.channels?.cache.get(channelId) ||
@@ -245,7 +253,7 @@ function createServerActivity({ store, now = Date.now, dailyRetentionDays = Numb
           return { usuario: m?.displayName || m?.user.username || u.id, id: u.id, conexiones: u.connections,
             vozMs: u.voiceMs, minutosVoz: u.voiceMs / 60000, mensajes: u.messages };
         };
-        const target = rows.filter(u => u.id === requesterId || question.includes(u.id) || [g.members.cache.get(u.id)?.displayName, g.members.cache.get(u.id)?.user.username].some(n => n && question.toLowerCase().includes(n.toLowerCase())));
+        const target = rows.filter(u => u.id === requesterId || question.includes(u.id) || [g.members.cache.get(u.id)?.displayName, g.members.cache.get(u.id)?.user.username].some(n => n && n.length > 2 && question.toLowerCase().includes(n.toLowerCase())));
         return {
           desde: start === '0000-01-01' ? [day(record.since), cutoffDay()].sort().at(-1) : start, hasta: end,
           conexiones: rows.reduce((n, u) => n + u.connections, 0), usuariosVoz: rows.filter(u => u.voice).length,

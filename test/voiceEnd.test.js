@@ -23,7 +23,7 @@ test('screenshot wording reads persisted voice events at Chile time, excluding b
   await tracker.flush();
   time = Date.parse('2026-11-10T16:00:00Z');
   const restored = createServerActivity({ store, now: () => time });
-  for (const question of ['hasta que hora se quedaron anoche aprox?', 'a qué hora se desconectaron de voz anoche']) {
+  for (const question of ['hasta que hora se quedaron anoche aprox?', 'a qué hora se desconectaron de voz anoche', 'hasta qué hora se quedaron en la llamada?']) {
     assert.equal(isActivityQuestion(question), true);
     assert.equal(auditRequested(question), false);
     const context = await restored.context(guild, question, 'reader', { canViewChannel: c => c.id === 'public' });
@@ -36,4 +36,15 @@ test('screenshot wording reads persisted voice events at Chile time, excluding b
   const empty = createServerActivity({ store: { read: async () => null }, now: () => time });
   const q = 'hasta qué hora se quedaron anoche';
   assert.match(activityReply(await empty.context(guild, q), q), /No encontré eventos/);
+});
+
+test('frequent voice events never evict audit history', async () => {
+  const time = Date.parse('2026-11-10T16:00:00Z');
+  const tracker = createServerActivity({ store: { read: async () => null, write: async () => {} }, now: () => time });
+  await tracker.recordEvent('g', { id: 'audit:1', source: 'audit', at: time - 1000 });
+  for (let i = 0; i < 5005; i++) await tracker.recordEvent('g', { id: `voice:${i}`, source: 'voice', at: time - 900 + i });
+  const events = await tracker.events('g');
+  assert.ok(events.some(e => e.id === 'audit:1'));
+  assert.equal(events.filter(e => e.source === 'voice').length, 5000);
+  assert.ok(!events.some(e => e.id === 'voice:0'));
 });

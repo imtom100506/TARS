@@ -88,13 +88,15 @@ conocido, releyendo siempre la última página para detectar acciones agrupadas.
 Cada usuario puede consultar una vez cada 10 segundos. Avisa si alcanzó el límite o falló la
 lectura. Discord conserva su auditoría 45 días. No se prometen períodos anteriores.
 Las consultas muestran hasta ocho coincidencias; no ejecutan moderación.
+Los eventos de voz observados por TARS solo se muestran si el solicitante puede ver
+todos los canales implicados; las entradas del registro de auditoría de Discord se muestran completas.
 
 Las entradas/salidas y cambios de canal normales se registran con eventos de voz.
 Un cambio observado no prueba quién lo causó: solo se atribuye un autor cuando
 consta en auditoría, y no se vinculan movimientos grupales a usuarios por proximidad
 de tiempo. Distingue silencio/ensordecimiento propio de los impuestos por el servidor.
-Los eventos se guardan junto al estado de actividad, hasta 5.000 por servidor y
-45 días. Los contadores diarios y horarios se conservan 365 días por defecto,
+Los eventos se guardan junto al estado de actividad durante 45 días, con cupos separados
+de 5.000 eventos de auditoría y 5.000 de voz por servidor. Los contadores diarios y horarios se conservan 365 días por defecto,
 configurables con `TARS_ACTIVITY_RETENTION_DAYS` (1 a 3650).
 
 Puedes preguntar «¿Cómo ha ido la actividad del servidor?», «¿Quién participa más
@@ -166,7 +168,10 @@ pueden suspender o limitar el servicio; no se garantiza disponibilidad permanent
 La memoria conversacional se separa por servidor, canal y usuario.
 `reset` invalida también turnos pendientes y retira las intervenciones del usuario
 del contexto reciente en memoria. No elimina mensajes de Discord ni registros persistidos.
-Los logs operacionales no contienen preguntas, respuestas ni mensajes privados.
+Los logs operacionales registran, a propósito, cada mensaje dirigido a TARS en un servidor
+y su respuesta literal, además de metadatos de moderación y errores. Deben ir a un canal
+privado de administración. Los mensajes privados (DMs) nunca se registran. Los eventos de
+todo el proceso (conexión, errores fatales) van solo a `LOG_CHANNEL_ID`.
 `TARS_LOG_CHANNELS` permite un mapa JSON servidor→canal; cada destino debe pertenecer
 al mismo servidor.
 
@@ -176,7 +181,7 @@ con una lista separada por comas. Revisa esa configuración si recreas los roles
 Desconectar requiere además Mover miembros en el canal y jerarquía válida para el
 solicitante y TARS. El dueño conserva su excepción de rol y jerarquía propia.
 
-Las consultas de texto tienen límites previos a las operaciones costosas: 6 solicitudes por
+Las consultas de texto y `/usuarios` tienen límites previos a las operaciones costosas: 6 solicitudes por
 usuario y 30 por servidor por minuto, además del presupuesto persistente del proveedor.
 
 `/live` comprueba que el proceso HTTP responde. `/ready` devuelve 503 hasta que
