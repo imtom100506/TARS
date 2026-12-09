@@ -17,9 +17,17 @@ function linkHosts(text) {
 
 const NSFW_HOSTS = /(?:^|\.)(?:pornhub|xvideos|xnxx|xhamster|redtube|youporn|onlyfans|fansly|rule34|e-hentai|nhentai|hentaihaven|chaturbate|stripchat|brazzers|spankbang|eporner|motherless)\.[a-z.]+$/;
 const SHORTENERS = /^(?:bit\.ly|tinyurl\.com|cutt\.ly|is\.gd|goo\.gl|shorturl\.at|rb\.gy|t\.ly|ow\.ly|tiny\.cc|rebrand\.ly|bl\.ink|grabify\.link|iplogger\.(?:org|com|ru)|2no\.co|yip\.su|ps3cfw\.com)$/;
-const OFFICIAL = /(?:^|\.)(?:discord\.com|discord\.gg|discordapp\.com|discordapp\.net|discord\.media|steamcommunity\.com|steampowered\.com)$/;
+const OFFICIAL = /(?:^|\.)(?:discord\.com|discord\.gg|discordapp\.com|discordapp\.net|discord\.media|discord\.gift|discord\.new|discord\.dev|discordstatus\.com|discordmerch\.com|dis\.gd|steamcommunity\.com|steampowered\.com)$/;
+// Documentación conocida de librerías para bots: no es de Discord, pero es legítima.
+const TRUSTED = /^(?:discord\.js\.org|discordjs\.guide|discordjs\.dev|discordpy\.readthedocs\.io)$/;
 // Imitaciones típicas de Discord/Steam para robar cuentas ("dlscord", "discorcl", "steamcomminuty"...).
 const LOOKALIKE = /(?:d[il1|]s+c[o0]r+[cdl]|d[il1]sc[o0]rd-?(?:gift|nitro|app)|discrod|disocrd|steam?c[o0]m+[uiy]n[il1]t[yi]|stearn|steamcommunlty|nitro-?(?:gift|free|drop))/;
+// Un dominio oficial con otro sufijo ("discord.com.ru") es inequívoco.
+const DISGUISED_OFFICIAL = /(?:^|\.)discord(?:app)?\.(?:com|gg|net|gift|media)\./;
+const IP_HOST = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+// "discord" bien escrito en un dominio desconocido (wikis, herramientas) no prueba una estafa: se revisa con IA.
+// Sí son inequívocos las faltas de ortografía y los señuelos de regalo ("discord-nitro", "discordgift").
+const certainLookalike = host => DISGUISED_OFFICIAL.test(host) || LOOKALIKE.test(host.replace(/discord(?!-?(?:gift|nitro|app))/g, '·'));
 
 const PHISHING_TEXT = /\b(?:nitro (?:gratis|free|regalo)|free nitro|steam (?:gift|regalo)|gana (?:robux|skins|nitro)|robux gratis|skins gratis)\b/;
 const NSFW_TEXT = /\b(?:porno?|pornografia|xxx|nudes?|packs? (?:hot|xxx|\+18)|hentai|cp|pedo(?:filo|filia)?|zoofilia|onlyfans|desnud[oa]s?)\b/;
@@ -54,8 +62,10 @@ function scanText(content) {
   let certainContent = false;
   for (const host of hosts) {
     if (NSFW_HOSTS.test(host)) { signals.add('contenido'); certainContent = true; }
-    else if (!OFFICIAL.test(host) && (LOOKALIKE.test(host) || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host))) { signals.add('contenido'); certainContent = true; }
-    else if (SHORTENERS.test(host)) signals.add('contenido');
+    else if (OFFICIAL.test(host) || TRUSTED.test(host)) continue;
+    else if (certainLookalike(host)) { signals.add('contenido'); certainContent = true; }
+    // Dudosos (acortadores, IPs, "discord" en un dominio desconocido): la IA decide con el contexto.
+    else if (SHORTENERS.test(host) || IP_HOST.test(host) || host.includes('discord')) signals.add('contenido');
   }
   if (hosts.length && PHISHING_TEXT.test(text)) { signals.add('contenido'); certainContent = true; }
   return { signals, certainContent };

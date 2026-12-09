@@ -1,6 +1,6 @@
 require("dotenv").config();
 const radarPresence = require('./radarPresence.cjs').startRadarPresence();
-const { Client, GatewayIntentBits, Partials, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, ActivityType } = require("discord.js");
+const { Client, GatewayIntentBits, Partials, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, ActivityType, Events } = require("discord.js");
 const { askAI, clearHistory, setBudget } = require("./ai");
 const keepAlive = require("./keepAlive");
 const { summaryCount, countFromText, splitResponse } = require("./commandUtils");
@@ -26,6 +26,7 @@ const { createServerActivity, MARKER: ACTIVITY_MARKER } = require('./serverActiv
 const { activityReply } = require('./activityReply');
 const { isActivityQuestion } = require('./activityQuery');
 const { createServerAudit, auditRequested } = require('./serverAudit');
+const { KICK_COMMAND, isAuditQuery } = require('./commandIntent');
 const { createServerMembers, isMemberCountQuestion } = require('./serverMembers');
 const serverMembers = createServerMembers();
 const { createChannelKnowledge, isContentQuestion } = require('./channelKnowledge');
@@ -140,7 +141,7 @@ const commands = [
   ...staffCommands.definitions,
 ].map(command => command.toJSON());
 
-client.once("ready", async () => {
+client.once(Events.ClientReady, async () => {
   await activity.start(client.guilds.cache.values()).then(() => { health.activity = Date.now(); }).catch(activityError);
   const saveActivity = async () => {
     await activity.flush().then(() => { health.activity = Date.now(); }).catch(activityError);
@@ -219,13 +220,13 @@ async function execute(ctx, command, argument) {
   }
   const text = String(argument ?? "").trim();
   const contentRequested = command === 'tars' && isContentQuestion(text);
-  if (command === 'tars' && !contentRequested && auditRequested(text)) return (ctx.privateReply || ctx.reply)(await getAuditReply(ctx.guild, text, { requesterId: ctx.user.id, channelId: ctx.channel.id }));
+  if (command === 'tars' && isAuditQuery(text)) return (ctx.privateReply || ctx.reply)(await getAuditReply(ctx.guild, text, { requesterId: ctx.user.id, channelId: ctx.channel.id }));
   if (command === 'borrar') return deleteMessages(ctx, text, { sendLog, clearContext: id => channelContext.delete(id) });
   const moderation = command === "tars" ? parseModeration(text) : null;
   if (moderation) return moderate(ctx, moderation, sendLog, textMutes, { isStaff: autoMod.isStaff });
   const directReply = command === "tars" ? commandReply(text) : null;
   if (directReply) return ctx.reply(directReply);
-  const isKick = command === "tars" && /^(?:tars[, ]+)?(?:por favor[, ]+)?(kick|expulsa|saca|bota|desconecta)\b/i.test(text);
+  const isKick = command === "tars" && KICK_COMMAND.test(text);
   const isSummary = command === "resumir" || (command === "tars" && !contentRequested && /\bresum(?:e|ir)\b/i.test(text));
   if (!ctx.guild && (command === "usuarios" || isKick || isSummary)) {
     return ctx.reply("Este comando solo está disponible dentro de un servidor.");
@@ -297,7 +298,7 @@ client.on("interactionCreate", async interaction => {
   if (!commands.some(command => command.name === interaction.commandName)) return;
   const muted = await mutedFromTars(interaction.guild, interaction.user.id, interaction.commandName);
   const ephemeral = muted || PRIVATE_COMMANDS.has(interaction.commandName) ||
-    interaction.commandName === 'tars' && !isContentQuestion(interaction.options.getString('mensaje') || '') && auditRequested(interaction.options.getString('mensaje') || '');
+    interaction.commandName === 'tars' && isAuditQuery(interaction.options.getString('mensaje') || '');
   const ctx = {
     user: interaction.user, guild: interaction.guild, channel: interaction.channel, messageId: interaction.id,
     reply: async text => {
@@ -325,7 +326,8 @@ client.on("interactionCreate", async interaction => {
 
 client.on("messageCreate", async message => {
   if (message.author.bot) return;
-  if (message.guild) await activity.message(message).catch(activityError);
+  // Sin await: el contador va en cola tras el guardado periódico y no debe retrasar los comandos.
+  if (message.guild) void activity.message(message).catch(activityError);
   if (message.guild) void autoMod.handleMessage(message).catch(autoModError);
   channelContext.add(message.channel.id, message.author.id, `${message.author.username}: ${message.content}`);
   const match = message.content.trim().match(/^!(tars|reset|ping|ayuda|resumir|usuarios|borrar)(?:\s+([\s\S]*))?$/i);

@@ -356,6 +356,12 @@ function createAutoMod({ client, complete, config = require('../config/automod.j
       await interaction.reply({ content: 'Solo el staff puede usar estos botones.', flags: 64 }).catch(() => {});
       return true;
     }
+    // Como en /mute: silenciar exige el permiso de Discord de quien pulsa; TARS no presta el suyo.
+    if (action === 'mute' && !member.permissions?.has?.(P.ModerateMembers)) {
+      await recordStaffAction(interaction.guild.id, `⛔ <@${interaction.user.id}> intentó usar **Silenciar ahora** sin el permiso Moderar miembros.`);
+      await interaction.reply({ content: 'Necesitas el permiso «Moderar miembros» de Discord para silenciar. Puedes marcarla como Atendido.', flags: 64 }).catch(() => {});
+      return true;
+    }
     await interaction.deferReply({ flags: 64 }).catch(() => {});
     const summary = await resolveThreat(threatId, interaction.user, action === 'ack' ? 'atendido' : 'silenciar');
     await interaction.editReply({ content: summary || 'Esta alerta ya fue resuelta.' }).catch(() => {});

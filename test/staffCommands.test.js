@@ -7,11 +7,13 @@ const { createAutoMod } = require('../src/autoMod');
 const GUILD = '100', ALERT = '900', STAFF_ROLE = '77';
 const config = { [GUILD]: { alertChannelId: ALERT, staffRoleIds: [STAFF_ROLE], threatWaitMinutes: 5, threatTimeoutDays: 28 } };
 
-function overwrites() {
-  const cache = new Map();
+// stale imita a discord.js: editar escribe en Discord pero la caché solo cambia al volver a leer el canal.
+function overwrites({ stale = false } = {}) {
+  const cache = new Map(), real = stale ? new Map() : cache;
   const bits = names => Object.keys(names).reduce((sum, name) => sum | P[name], 0n);
   const make = (id, type, allow, deny) => ({ id, type, allow: { bitfield: allow, has: bit => (allow & bit) === bit }, deny: { bitfield: deny, has: bit => (deny & bit) === bit } });
-  return { cache, calls: [],
+  return { cache, real, calls: [],
+    refresh() { if (stale) { cache.clear(); for (const [id, value] of real) cache.set(id, value); } },
     async edit(id, values, options = {}) {
       this.calls.push(['edit', id, values, options.type]);
       const current = cache.get(id) || make(id, options.type ?? 0, 0n, 0n);
@@ -21,17 +23,17 @@ function overwrites() {
         if (value === true) allow |= P[name];
         if (value === false) deny |= P[name];
       }
-      cache.set(id, make(id, current.type, allow, deny));
+      real.set(id, make(id, current.type, allow, deny));
     },
-    async delete(id) { this.calls.push(['delete', id]); cache.delete(id); },
-    seed(id, allow, deny, type = 0) { cache.set(id, make(id, type, bits(allow), bits(deny))); } };
+    async delete(id) { this.calls.push(['delete', id]); real.delete(id); },
+    seed(id, allow, deny, type = 0) { cache.set(id, make(id, type, bits(allow), bits(deny))); real.set(id, cache.get(id)); } };
 }
 
 const STAFF_PERMISSIONS = [P.BanMembers, P.KickMembers, P.ModerateMembers, P.ManageChannels, P.ViewChannel];
 const ALL = Object.values(P);
 const grants = list => permission => (Array.isArray(permission) ? permission : [permission]).every(bit => list.includes(bit));
 
-function setup({ now } = {}) {
+function setup({ now, staleCache = false } = {}) {
   const records = [], dms = [], bans = new Map(), calls = [], channelPosts = [];
   const role = position => ({ comparePositionTo: other => position - other.position, position });
   const member = (id, { position = 1, staff = false, admin = false, timedOut = false, perms = staff ? STAFF_PERMISSIONS : [] } = {}) => ({
@@ -48,7 +50,7 @@ function setup({ now } = {}) {
     ['junior', member('junior', { position: 8, staff: true, perms: [P.ModerateMembers, P.ViewChannel] })],
     ...Array.from({ length: 11 }, (_, i) => [`raider${i}`, member(`raider${i}`, { position: 1 })]),
   ]);
-  const permissionOverwrites = overwrites();
+  const permissionOverwrites = overwrites({ stale: staleCache });
   const textChannel = { id: 'c1', permissionOverwrites, isThread: () => false, rate: null,
     permissionsFor: subject => ({ has: grants(subject.channelPerms || subject.perms || []) }),
     async send(payload) { channelPosts.push(payload); }, async setRateLimitPerUser(seconds) { this.rate = seconds; } };
@@ -59,6 +61,8 @@ function setup({ now } = {}) {
       async remove(id, reason) { if (!bans.has(id)) throw { code: 10026 }; bans.delete(id); calls.push(['unban', id, reason]); } } };
   const alertChannel = { id: ALERT, isTextBased: () => true, async send(payload) { records.push(payload); return { id: `a${records.length}` }; },
     messages: { async fetch(id) { return { id, content: records[0]?.content || '', async edit(payload) { records.push({ edited: payload.content }); } }; } } };
+  textChannel.guild = guild;
+  guild.channels = { async fetch(id, options) { assert.equal(id, textChannel.id); assert.equal(options.force, true); permissionOverwrites.refresh(); return textChannel; } };
   const client = { channels: { cache: new Map(), fetch: async () => alertChannel }, guilds: { cache: new Map([[GUILD, guild]]) } };
   const timers = [];
   const autoMod = createAutoMod({ client, config, complete: async () => '{"infracciones":[]}', setTimer: fn => timers.push(fn) });
@@ -225,6 +229,18 @@ test('/bloquear neutraliza otros roles y miembros con permiso explícito de escr
   assert.equal(cache.get('friend').allow.has(P.SendMessages), true);
   assert.equal(cache.get('friend').deny.has(P.CreatePublicThreads), true);
   assert.equal(cache.get('quiet').deny.has(P.SendMessages), true);
+});
+
+test('/desbloquear lee los permisos reales aunque discord.js no actualice la caché al editar', async () => {
+  const env = setup({ staleCache: true });
+  env.permissionOverwrites.seed(GUILD, { SendMessages: true }, {});
+  assert.match(await env.run('bloquear'), /bloqueado/);
+  assert.equal(env.permissionOverwrites.real.has(STAFF_ROLE), true);
+  assert.equal(env.permissionOverwrites.cache.has(STAFF_ROLE), false, 'La caché todavía no ve el permiso creado');
+  assert.match(await env.run('desbloquear'), /desbloqueado/);
+  assert.equal(env.permissionOverwrites.real.has(STAFF_ROLE), false, 'Se borra el permiso que creó /bloquear');
+  assert.equal(env.permissionOverwrites.real.get(GUILD).allow.has(P.SendMessages), true);
+  assert.equal(env.permissionOverwrites.real.get(GUILD).deny.bitfield, 0n);
 });
 
 test('/modo-lento ajusta y desactiva', async () => {

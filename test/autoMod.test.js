@@ -49,6 +49,23 @@ test('detecta invitaciones, amenazas, insultos y enlaces peligrosos', () => {
   assert.equal(scanText('https://discord.com/channels/1/2').signals.size, 0);
 });
 
+test('los enlaces legítimos con "discord" no se borran como phishing; las imitaciones sí', () => {
+  for (const url of ['https://discord.js.org/docs', 'https://discordjs.guide', 'https://discordstatus.com', 'https://discord.gift/abc',
+    'https://discord.dev', 'https://discord.new/abc', 'https://discordpy.readthedocs.io/en/stable/']) {
+    assert.equal(scanText(url).signals.size, 0, url);
+  }
+  for (const url of ['https://dlscord.com/login', 'https://discord-nitro.com', 'https://discordgift.ru', 'https://disc0rd-gift.com',
+    'https://discord.com.ru/login', 'https://steamcommunity.com.ru/id']) {
+    assert.equal(scanText(url).certainContent, true, url);
+  }
+  // Dudosos: no se borran al instante; la IA los revisa con el contexto.
+  for (const url of ['https://discord.fandom.com/wiki', 'http://192.168.1.1/admin', 'https://bit.ly/x']) {
+    const result = scanText(url);
+    assert.equal(result.certainContent, false, url);
+    assert.ok(result.signals.has('contenido'), url);
+  }
+});
+
 test('detecta flood y mensajes repetidos', () => {
   let time = 0;
   const check = createSpamTracker({ now: () => time });
@@ -118,6 +135,27 @@ test('"Atendido" cancela el timeout automático', async () => {
   assert.match(replies[0], /Atendido/);
   await env.runTimers();
   assert.equal(env.timeouts.length, 0);
+});
+
+test('"Silenciar ahora" exige Moderar miembros a quien lo pulsa', async () => {
+  const env = setup({ verdict: { infracciones: [{ usuario_id: 'a', reglas: ['amenaza'], gravedad: 'alta', mensaje_ids: ['1'], motivo: 'm' }] } });
+  await env.autoMod.handleMessage(env.message('1', 'a', 'te voy a matar'));
+  await env.runTimers();
+  const threat = env.autoMod.state().threats[0];
+  const press = async allowed => {
+    const replies = [];
+    await env.autoMod.handleInteraction({ isButton: () => true, customId: `automod:mute:${threat.id}`, guild: { id: GUILD, ownerId: 'owner' },
+      user: { id: 'mod', username: 'mod' }, member: { id: 'mod', roles: { cache: { some: fn => fn({ id: '77' }) } },
+        permissions: { has: permission => allowed && permission === require('discord.js').PermissionFlagsBits.ModerateMembers } },
+      async deferReply() {}, async editReply(payload) { replies.push(payload.content); }, async reply(payload) { replies.push(payload.content); } });
+    return replies[0];
+  };
+  assert.match(await press(false), /Moderar miembros/);
+  assert.equal(env.timeouts.length, 0);
+  assert.equal(threat.status, 'pendiente');
+  assert.ok(env.sent.alert.some(payload => /<@mod> intentó usar \*\*Silenciar ahora\*\*/.test(payload.content)));
+  assert.match(await press(true), /Silenciado por orden de <@mod>/);
+  assert.deepEqual(env.timeouts.map(item => item.id), ['a']);
 });
 
 test('respeto confirmado cuenta advertencias y menciona al staff en la tercera', async () => {

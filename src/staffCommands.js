@@ -230,14 +230,18 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
   }
 
   async function restoreLock(selected, lock, auditReason) {
+    // Discord.js no actualiza la caché al editar permisos: se lee el estado real antes y después.
+    const fresh = async () => (await selected.guild?.channels.fetch(selected.id, { force: true }).catch(() => null)) || selected;
+    let channel = await fresh();
     for (const target of lock.targets) {
-      const current = selected.permissionOverwrites.cache.get(target.id);
-      if (!current) continue;
+      if (!channel.permissionOverwrites.cache.get(target.id)) continue;
       // Los bloqueos anteriores a este cambio solo guardaban roles (tipo 0).
-      await selected.permissionOverwrites.edit(target.id, target.bits, { type: target.type ?? 0, reason: auditReason });
-      const remaining = selected.permissionOverwrites.cache.get(target.id);
-      if (!target.existed && remaining && remaining.allow.bitfield === 0n && remaining.deny.bitfield === 0n) {
-        await selected.permissionOverwrites.delete(target.id, auditReason);
+      await channel.permissionOverwrites.edit(target.id, target.bits, { type: target.type ?? 0, reason: auditReason });
+      if (target.existed) continue;
+      channel = await fresh();
+      const remaining = channel.permissionOverwrites.cache.get(target.id);
+      if (remaining && remaining.allow.bitfield === 0n && remaining.deny.bitfield === 0n) {
+        await channel.permissionOverwrites.delete(target.id, auditReason);
       }
     }
   }

@@ -275,6 +275,28 @@ test("voice disconnect checks role and never resolves a target by username", asy
   assert.deepEqual(fetched, ["1", "1", "1", "123"]);
 });
 
+test('kick and mute orders with a mention run as commands even with audit words', async () => {
+  const { isAuditQuery } = require('../src/commandIntent');
+  assert.equal(isAuditQuery('expulsa a <@123> que molesta'), false);
+  assert.equal(isAuditQuery('kick a <@123> que está gritando'), false);
+  assert.equal(isAuditQuery('mutea a <@123> por 10 minutos que se calme'), false);
+  assert.equal(isAuditQuery('quién hizo kick a <@123>'), true);
+  assert.equal(isAuditQuery('kick quién lo hizo ayer'), true);
+  const { client, auditCalls } = bot();
+  let disconnects = 0;
+  const guild = { id: 'g', ownerId: 'owner', channels: { fetch: async () => ({ id: 'voice', permissionsFor: () => ({ has: () => true }) }) }, members: {
+    fetchMe: async () => ({ id: 'bot' }), fetch: async ({ user: id }) => id === '1'
+      ? { roles: { highest: { comparePositionTo: () => 1 }, cache: { some: predicate => predicate({ id: 'test-moderator' }) } } }
+      : { manageable: true, roles: { highest: {} }, user: { username: 'target' }, voice: { channelId: 'voice', disconnect: async () => { disconnects++; } } },
+  } };
+  const request = interaction('tars', 'expulsa a <@123> que molesta', guild);
+  await client.listeners('interactionCreate')[0](request);
+  assert.equal(disconnects, 1);
+  assert.equal(auditCalls.length, 0);
+  assert.equal(request.deferOptions.flags, undefined, 'La confirmación no es una respuesta privada de auditoría');
+  assert.match(request.replies[0].content, /target desconectado/);
+});
+
 test("command questions and invented commands bypass AI and moderation", async () => {
   const { client, aiCalls } = bot();
   const slash = client.listeners("interactionCreate")[0];
