@@ -1,5 +1,13 @@
 # Changelog de TARS
 
+## 2026-12-11
+
+- Las advertencias se detienen en 3/3 (7 días). Con 3, `/warn` no registra otra y muestra
+  solo a quien lo usó los motivos de las tres; TARS tampoco suma más y avisa al staff.
+- `/borrar-advertencias` borra el historial de advertencias de un usuario y lo registra en el
+  canal de moderación. Exclusivo del rol Líder (`leaderRoleIds`) y del dueño; exige además
+  Moderar miembros.
+
 ## 2026-12-08
 
 - Permisos de los comandos del staff: además del rol, cada comando exige el permiso de

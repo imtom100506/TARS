@@ -181,14 +181,17 @@ solicitante y TARS. El dueño conserva su excepción de rol y jerarquía propia.
 
 Los comandos slash del staff exigen el rol de staff y, además, el permiso de Discord de
 cada acción: Banear miembros (`/ban`, `/unban`), Expulsar miembros (`/kick`), Moderar
-miembros (`/mute`, `/unmute`, `/warn`, `/advertencias`) y Gestionar canales en el canal
+miembros (`/mute`, `/unmute`, `/warn`, `/advertencias`, `/borrar-advertencias`) y Gestionar canales en el canal
 elegido (`/bloquear`, `/desbloquear`, `/modo-lento`). Ese permiso también oculta cada
 comando a quien no lo tiene, así que TARS nunca presta sus propios permisos. Solo el
 dueño actúa sobre otro miembro del staff, también con `!tars mutea`, apodos y la
 desconexión de voz; `/unmute` sigue las mismas reglas que `/mute`. Cada persona puede
 banear o expulsar como máximo 10 veces cada 10 minutos (el dueño está exento).
 `/bloquear` también retira el permiso explícito de escribir de otros roles o miembros y
-`/desbloquear` lo restaura.
+`/desbloquear` lo restaura. Las advertencias (de TARS y de `/warn`) llegan como máximo
+a 3 en 7 días: con 3, `/warn` no registra otra y responde solo a quien lo usó con los
+motivos. `/borrar-advertencias` reinicia el historial de un usuario y es exclusivo del rol
+Líder (`leaderRoleIds` en `config/automod.json`) y del dueño.
 
 Quien tiene un mute de texto activo no puede usar TARS salvo `/ayuda` y `/reset`.
 Resumir exige Ver canal y Leer historial en ese canal; sin ese permiso, la IA tampoco

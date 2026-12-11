@@ -5,10 +5,12 @@ const { BoundedMap } = require('./boundedMap');
 // Cada comando exige el rol de staff y, además, el permiso de Discord de su acción: TARS no presta sus
 // propios permisos. El mismo permiso oculta el comando a quien no lo tiene.
 const REQUIRED = { ban: 'BanMembers', unban: 'BanMembers', kick: 'KickMembers', mute: 'ModerateMembers', unmute: 'ModerateMembers',
-  warn: 'ModerateMembers', advertencias: 'ModerateMembers', bloquear: 'ManageChannels', desbloquear: 'ManageChannels', 'modo-lento': 'ManageChannels' };
+  warn: 'ModerateMembers', advertencias: 'ModerateMembers', 'borrar-advertencias': 'ModerateMembers', bloquear: 'ManageChannels', desbloquear: 'ManageChannels', 'modo-lento': 'ManageChannels' };
 const PERMISSION_NAMES = { BanMembers: 'Banear miembros', KickMembers: 'Expulsar miembros', ModerateMembers: 'Moderar miembros', ManageChannels: 'Gestionar canales' };
 // Los comandos de canal comprueban el permiso en el canal elegido, no en todo el servidor.
 const CHANNEL_COMMANDS = new Set(['bloquear', 'desbloquear', 'modo-lento']);
+// Comandos reservados al rol Líder (leaderRoleIds en config/automod.json) y al dueño.
+const LEADER_COMMANDS = new Set(['borrar-advertencias']);
 // Freno ante una cuenta de staff comprometida: baneos y expulsiones por persona en una ventana corta.
 const SANCTION_LIMIT = 10, SANCTION_WINDOW_MS = 10 * 60000;
 const base = (name, description) => new SlashCommandBuilder().setName(name).setDescription(description)
@@ -27,8 +29,9 @@ const DEFINITIONS = [
     .addStringOption(option => option.setName('duracion').setDescription('Ejemplos: 10m, 2h, 1d (máximo 28 días)').setRequired(true).setMaxLength(20))
     .addStringOption(reason()),
   base('unmute', 'Staff: retira el timeout (y el mute de texto de TARS, si existe)').addUserOption(user('Usuario')).addStringOption(reason()),
-  base('warn', 'Staff: advertencia; suma al mismo contador que TARS (3 en 7 días = reincidencia)').addUserOption(user('Usuario a advertir')).addStringOption(reason(true)),
+  base('warn', 'Staff: advertencia; mismo contador que TARS (máximo 3 en 7 días)').addUserOption(user('Usuario a advertir')).addStringOption(reason(true)),
   base('advertencias', 'Staff: muestra las advertencias de un usuario en los últimos 7 días').addUserOption(user('Usuario')),
+  base('borrar-advertencias', 'Líder: borra el historial de advertencias de un usuario').addUserOption(user('Usuario')).addStringOption(reason()),
   base('bloquear', 'Staff: impide escribir en un canal a todos excepto al staff').addChannelOption(channel).addStringOption(reason()),
   base('desbloquear', 'Staff: restaura un canal bloqueado con /bloquear').addChannelOption(channel),
   base('modo-lento', 'Staff: segundos de espera entre mensajes (0 lo desactiva)')
@@ -42,9 +45,16 @@ const fail = message => Object.assign(new Error(message), { userFacing: true });
 // Rechazo que además queda registrado en el canal de moderación.
 const deny = (message, record) => Object.assign(fail(message), { record });
 const clip = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
+const warningLines = list => list.map(entry => `• <t:${Math.floor(entry.time / 1000)}:R> — ` +
+  `${entry.by === 'TARS' ? 'TARS (automática)' : `<@${entry.by}>`}: ${clip(entry.reason || 'sin detalle', 200)}`).join('\n');
 
-function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => autoMod.staffRoles(guildId), now = Date.now }) {
+function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => autoMod.staffRoles(guildId),
+  leaderRoleIds = guildId => autoMod.leaderRoles(guildId), now = Date.now }) {
   const isStaff = (member, guild) => member?.id === guild.ownerId || autoMod.isStaff(member, guild);
+  const isLeader = (member, guild) => {
+    const roles = leaderRoleIds(guild.id);
+    return member?.id === guild.ownerId || !!member?.roles?.cache?.some(role => roles.includes(role.id));
+  };
   const sanctions = new BoundedMap(500);
 
   function checkSanctionLimit(guild, actor, name, targetId) {
@@ -161,19 +171,35 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
       if (!results.length) throw fail('Ese usuario no tiene timeout ni mute de texto activo.');
       return finish(`🔊 <@${target.id}>: ${results.join(' y ')}.`, `🔊 **/unmute** · ${by} quitó el silencio a <@${target.id}> (${results.join(' y ')}) · motivo: ${motivo}`, target.id);
     }
+    const limit = autoMod.warningLimit;
     if (name === 'warn') {
       const member = await fetchMember(guild, target.id);
       checkTarget(guild, actor, member);
       const count = await autoMod.addWarning(guild, interaction.channel, target.id, interaction.user, motivo);
-      await interaction.channel?.send({ content: `⚠️ <@${target.id}> — Advertencia ${count}/3 del staff: ${clip(motivo, 300)}`, allowedMentions: { users: [target.id] } }).catch(() => {});
-      return finish(`⚠️ Advertencia registrada a <@${target.id}> (${count}/3 en 7 días).${count >= 3 ? ' Se avisó al staff por reincidencia.' : ''}`,
-        `⚠️ **/warn** · ${by} advirtió a <@${target.id}> (${count}/3) · motivo: ${motivo}`, target.id);
+      // En el límite no se suma nada: solo quien ejecutó el comando ve el aviso (respuesta efímera).
+      if (!count) {
+        return `⛔ <@${target.id}> ya fue advertido ${limit} veces en los últimos 7 días (${limit}/${limit}). No se registró otra advertencia.\n` +
+          `**Motivos:**\n${warningLines(autoMod.recentWarnings(guild.id, target.id))}\n` +
+          'Puedes aplicar otra sanción (/mute, /kick o /ban) o reiniciar su historial con /borrar-advertencias.';
+      }
+      await interaction.channel?.send({ content: `⚠️ <@${target.id}> — Advertencia ${count}/${limit} del staff: ${clip(motivo, 300)}`, allowedMentions: { users: [target.id] } }).catch(() => {});
+      return finish(`⚠️ Advertencia registrada a <@${target.id}> (${count}/${limit} en 7 días).${count >= limit ? ' Se avisó al staff por reincidencia.' : ''}`,
+        `⚠️ **/warn** · ${by} advirtió a <@${target.id}> (${count}/${limit}) · motivo: ${motivo}`, target.id);
     }
     if (name === 'advertencias') {
       const list = autoMod.recentWarnings(guild.id, target.id);
       if (!list.length) return `<@${target.id}> no tiene advertencias en los últimos 7 días.`;
-      return `**Advertencias de <@${target.id}> (últimos 7 días): ${list.length}/3**\n` + list.map(entry =>
-        `• <t:${Math.floor(entry.time / 1000)}:R> — ${entry.by === 'TARS' ? 'TARS (automática)' : `<@${entry.by}>`}: ${clip(entry.reason || 'sin detalle', 200)}`).join('\n');
+      return `**Advertencias de <@${target.id}> (últimos 7 días): ${list.length}/${limit}${list.length >= limit ? ' · límite alcanzado' : ''}**\n` + warningLines(list);
+    }
+    if (name === 'borrar-advertencias') {
+      // Quitar advertencias sigue las reglas de objetivo; si ya no está en el servidor, no hay jerarquía que revisar.
+      const member = await fetchMember(guild, target.id, false);
+      if (member) checkTarget(guild, actor, member);
+      const count = await autoMod.clearWarnings(guild.id, target.id);
+      if (!count) throw fail(`<@${target.id}> no tiene advertencias en los últimos 7 días.`);
+      const label = `${count} advertencia${count === 1 ? '' : 's'}`;
+      return finish(`🧹 Historial de advertencias de <@${target.id}> borrado (${label}). Su contador vuelve a 0/${limit}.`,
+        `🧹 **/borrar-advertencias** · ${by} borró ${label} de <@${target.id}> · motivo: ${motivo}`);
     }
     if (name === 'bloquear') {
       const selected = targetChannel(interaction, actor);
@@ -256,6 +282,10 @@ function createStaffCommands({ autoMod, textMutes, staffRoleIds = guildId => aut
       if (!isStaff(actor, guild)) {
         await autoMod.recordStaffAction(guild.id, `⛔ <@${actor.id}> intentó usar **/${interaction.commandName}** sin rol de staff.`);
         return reply('Este comando es solo para el staff (Líder, Admin y rangos de moderación).');
+      }
+      if (LEADER_COMMANDS.has(interaction.commandName) && !isLeader(actor, guild)) {
+        throw deny(`/${interaction.commandName} es exclusivo del rol Líder.`,
+          `⛔ <@${actor.id}> intentó usar **/${interaction.commandName}** sin el rol Líder.`);
       }
       const permission = REQUIRED[interaction.commandName];
       if (permission && !CHANNEL_COMMANDS.has(interaction.commandName) && !actor.permissions.has(P[permission])) {

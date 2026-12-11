@@ -200,9 +200,11 @@ function createAutoMod({ client, complete, config = require('../config/automod.j
         log('borrar_contenido', ids);
       }
       if (item.rules.includes('respeto') && confirmed) {
-        item.warnings = pushWarning(guild.id, item.userId, { by: 'TARS', reason: clip(item.reasons.join(' '), 160) || 'Regla 1 (Respeto)' });
-        if (item.warnings >= REPEAT_LIMIT) repeat = true;
-        log('advertencia_respeto', { ...ids, cantidad: item.warnings });
+        const { count, added } = pushWarning(guild.id, item.userId, { by: 'TARS', reason: clip(item.reasons.join(' '), 160) || 'Regla 1 (Respeto)' });
+        item.warnings = count;
+        item.atLimit = !added;
+        if (count >= REPEAT_LIMIT) repeat = true;
+        log('advertencia_respeto', { ...ids, cantidad: count, ...(added ? {} : { resultado: 'limite_alcanzado' }) });
       }
       if (item.rules.includes('amenaza')) urgent = true;
       if (item.rules.includes('orden') && confirmed && item.rules.length === 1) {
@@ -223,18 +225,34 @@ function createAutoMod({ client, complete, config = require('../config/automod.j
     return (state.warnings[`${guildId}:${userId}`] || []).filter(entry => now() - warningTime(entry) < WARNING_WINDOW)
       .map(entry => typeof entry === 'number' ? { time: entry, by: 'TARS', reason: '' } : entry);
   }
+  // El contador se detiene en el límite: con 3 advertencias vigentes no se suma otra.
   function pushWarning(guildId, userId, { by, reason }) {
-    const list = [...recentWarnings(guildId, userId), { time: now(), by, reason }];
+    const recent = recentWarnings(guildId, userId);
+    if (recent.length >= REPEAT_LIMIT) return { count: REPEAT_LIMIT, added: false };
+    const list = [...recent, { time: now(), by, reason }];
     state.warnings[`${guildId}:${userId}`] = list;
     for (const key of Object.keys(state.warnings)) {
       if (!state.warnings[key].some(entry => now() - warningTime(entry) < WARNING_WINDOW)) delete state.warnings[key];
     }
-    return list.length;
+    return { count: list.length, added: true };
+  }
+
+  // Borra todo el historial del usuario y devuelve cuántas advertencias vigentes tenía.
+  async function clearWarnings(guildId, userId) {
+    const key = `${guildId}:${userId}`;
+    const count = recentWarnings(guildId, userId).length;
+    if (!state.warnings[key]) return 0;
+    delete state.warnings[key];
+    await save();
+    log('advertencias_borradas', { servidor_id: guildId, usuario_id: userId, cantidad: count });
+    return count;
   }
 
   // Advertencia manual del staff (/warn): mismo contador y misma alerta de reincidencia que TARS.
+  // Devuelve 0 si el usuario ya estaba en el límite y no se registró nada.
   async function addWarning(guild, channel, userId, actor, reason) {
-    const count = pushWarning(guild.id, userId, { by: actor.id, reason: clip(reason, 160) });
+    const { count, added } = pushWarning(guild.id, userId, { by: actor.id, reason: clip(reason, 160) });
+    if (!added) return 0;
     await save();
     log('advertencia_staff', { servidor_id: guild.id, usuario_id: userId, ejecutor_id: actor.id, cantidad: count });
     const guildConfig = settings(guild.id);
@@ -266,7 +284,9 @@ function createAutoMod({ client, complete, config = require('../config/automod.j
       const rules = item.rules.filter(rule => rule !== 'publicidad');
       if (rules.includes('amenaza')) return `🚨 <@${item.userId}> — ${rules.map(rule => RULE_LABEL[rule]).join(', ')}: las amenazas están prohibidas. El staff fue alertado.`;
       if (rules.includes('contenido')) return `⚠️ <@${item.userId}> — ${rules.map(rule => RULE_LABEL[rule]).join(', ')}: contenido no permitido eliminado. El staff fue notificado.`;
-      if (rules.includes('respeto')) return `⚠️ <@${item.userId}> — Advertencia ${item.warnings || 1}/${REPEAT_LIMIT} por ${rules.map(rule => RULE_LABEL[rule]).join(', ')}: mantén el respeto con los demás.`;
+      if (rules.includes('respeto')) return item.atLimit
+        ? `⚠️ <@${item.userId}> — Ya tiene ${REPEAT_LIMIT}/${REPEAT_LIMIT} advertencias y volvió a faltar a ${rules.map(rule => RULE_LABEL[rule]).join(', ')}. El staff fue avisado.`
+        : `⚠️ <@${item.userId}> — Advertencia ${item.warnings || 1}/${REPEAT_LIMIT} por ${rules.map(rule => RULE_LABEL[rule]).join(', ')}: mantén el respeto con los demás.`;
       return `⚠️ <@${item.userId}> — ${RULE_LABEL.orden}: usa cada canal para lo que fue creado y no hagas spam.`;
     });
     if (!lines.length) return;
@@ -283,7 +303,7 @@ function createAutoMod({ client, complete, config = require('../config/automod.j
       const evidence = item.messageIds.map(id => entry?.messages.find(record => record.id === id)).filter(Boolean);
       const quotes = evidence.map(record => `> ${clip(record.content || `(adjuntos: ${record.attachments.join(', ')})`, 300).replace(/\n/g, ' ')}`).join('\n');
       const link = evidence[0]?.url ? ` · [ir al mensaje](${evidence[0].url})` : '';
-      const warnings = item.warnings ? ` · advertencias: ${item.warnings}/${REPEAT_LIMIT}` : '';
+      const warnings = item.warnings ? ` · advertencias: ${item.warnings}/${REPEAT_LIMIT}${item.atLimit ? ' (límite alcanzado: no se sumó otra)' : ''}` : '';
       return `**<@${item.userId}>** — ${item.rules.map(rule => RULE_LABEL[rule]).join(', ')} · gravedad ${item.severity}${warnings}${link}\n` +
         `${clip(item.reasons.join(' '), 300)}\n${quotes}`;
     }).join('\n\n');
@@ -368,8 +388,8 @@ function createAutoMod({ client, complete, config = require('../config/automod.j
     return true;
   }
 
-  return { start, handleMessage, handleInteraction, review, apply, resolveThreat, addWarning, recentWarnings,
-    recordStaffAction, acknowledgeUser, isStaff: isExempt, staffRoles: guildId => settings(guildId)?.staffRoleIds || [], locks: () => (state.locks ||= {}), saveState: save, state: () => state };
+  return { start, handleMessage, handleInteraction, review, apply, resolveThreat, addWarning, recentWarnings, clearWarnings, warningLimit: REPEAT_LIMIT,
+    recordStaffAction, acknowledgeUser, isStaff: isExempt, staffRoles: guildId => settings(guildId)?.staffRoleIds || [], leaderRoles: guildId => settings(guildId)?.leaderRoleIds || [], locks: () => (state.locks ||= {}), saveState: save, state: () => state };
 }
 
 module.exports = { createAutoMod };

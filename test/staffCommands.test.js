@@ -4,8 +4,8 @@ const { PermissionFlagsBits: P } = require('discord.js');
 const { createStaffCommands } = require('../src/staffCommands');
 const { createAutoMod } = require('../src/autoMod');
 
-const GUILD = '100', ALERT = '900', STAFF_ROLE = '77';
-const config = { [GUILD]: { alertChannelId: ALERT, staffRoleIds: [STAFF_ROLE], threatWaitMinutes: 5, threatTimeoutDays: 28 } };
+const GUILD = '100', ALERT = '900', STAFF_ROLE = '77', LEADER_ROLE = '78';
+const config = { [GUILD]: { alertChannelId: ALERT, staffRoleIds: [STAFF_ROLE, LEADER_ROLE], leaderRoleIds: [LEADER_ROLE], threatWaitMinutes: 5, threatTimeoutDays: 28 } };
 
 // stale imita a discord.js: editar escribe en Discord pero la caché solo cambia al volver a leer el canal.
 function overwrites({ stale = false } = {}) {
@@ -36,15 +36,15 @@ const grants = list => permission => (Array.isArray(permission) ? permission : [
 function setup({ now, staleCache = false } = {}) {
   const records = [], dms = [], bans = new Map(), calls = [], channelPosts = [];
   const role = position => ({ comparePositionTo: other => position - other.position, position });
-  const member = (id, { position = 1, staff = false, admin = false, timedOut = false, perms = staff ? STAFF_PERMISSIONS : [] } = {}) => ({
-    id, user: { id }, roles: { highest: role(position), cache: { some: fn => staff && fn({ id: STAFF_ROLE }) } },
+  const member = (id, { position = 1, staff = false, leader = false, admin = false, timedOut = false, perms = staff || leader ? STAFF_PERMISSIONS : [] } = {}) => ({
+    id, user: { id }, roles: { highest: role(position), cache: { some: fn => [...(staff ? [STAFF_ROLE] : []), ...(leader ? [LEADER_ROLE] : [])].some(roleId => fn({ id: roleId })) } },
     perms: admin ? ALL : perms, permissions: { has: grants(admin ? ALL : perms) },
     bannable: true, kickable: true, moderatable: !admin, isCommunicationDisabled: () => timedOut,
     async kick(reason) { calls.push(['kick', id, reason]); },
     async timeout(ms, reason) { calls.push(['timeout', id, ms, reason]); },
   });
   const members = new Map([
-    ['mod', member('mod', { position: 10, staff: true })], ['user', member('user', { position: 1 })],
+    ['mod', member('mod', { position: 10, staff: true })], ['leader', member('leader', { position: 15, leader: true })], ['user', member('user', { position: 1 })],
     ['muted', member('muted', { position: 1, timedOut: true })], ['othermod', member('othermod', { position: 5, staff: true })],
     ['highuser', member('highuser', { position: 20 })], ['owner', member('owner', { position: 30, perms: ALL })], ['pleb', member('pleb', { position: 2 })],
     ['junior', member('junior', { position: 8, staff: true, perms: [P.ModerateMembers, P.ViewChannel] })],
@@ -83,9 +83,9 @@ function setup({ now, staleCache = false } = {}) {
 test('cada comando del staff queda oculto para quien no tiene el permiso de Discord de su acción', () => {
   const { staff } = setup();
   const names = staff.definitions.map(definition => definition.name).sort();
-  assert.deepEqual(names, ['advertencias', 'ban', 'bloquear', 'desbloquear', 'kick', 'modo-lento', 'mute', 'unban', 'unmute', 'warn']);
+  assert.deepEqual(names, ['advertencias', 'ban', 'bloquear', 'borrar-advertencias', 'desbloquear', 'kick', 'modo-lento', 'mute', 'unban', 'unmute', 'warn']);
   const expected = { ban: P.BanMembers, unban: P.BanMembers, kick: P.KickMembers, mute: P.ModerateMembers, unmute: P.ModerateMembers,
-    warn: P.ModerateMembers, advertencias: P.ModerateMembers, bloquear: P.ManageChannels, desbloquear: P.ManageChannels, 'modo-lento': P.ManageChannels };
+    warn: P.ModerateMembers, advertencias: P.ModerateMembers, 'borrar-advertencias': P.ModerateMembers, bloquear: P.ManageChannels, desbloquear: P.ManageChannels, 'modo-lento': P.ManageChannels };
   for (const definition of staff.definitions) assert.equal(definition.toJSON().default_member_permissions, String(expected[definition.name]), definition.name);
 });
 
@@ -197,6 +197,47 @@ test('/warn comparte contador con TARS, avisa en el canal y alerta reincidencia;
   assert.match(list, /TARS \(automática\)/);
   assert.match(list, /<@mod>: otra vez/);
   assert.match(await env.run('advertencias', { user: 'pleb' }), /no tiene advertencias/);
+});
+
+test('con 3/3 /warn no suma otra: responde solo al staff con los motivos y no avisa en el canal', async () => {
+  const env = setup();
+  for (const motivo of ['spam', 'insultos', 'flood']) await env.run('warn', { user: 'user', motivo });
+  const posts = env.channelPosts.length, records = env.records.length;
+  const reply = await env.run('warn', { user: 'user', motivo: 'cuarta' });
+  assert.match(reply, /ya fue advertido 3 veces/);
+  assert.match(reply, /3\/3/);
+  assert.match(reply, /<@mod>: spam[\s\S]*<@mod>: insultos[\s\S]*<@mod>: flood/);
+  assert.doesNotMatch(reply, /4\/3|cuarta/);
+  assert.equal(env.autoMod.recentWarnings(GUILD, 'user').length, 3);
+  assert.equal(env.channelPosts.length, posts, 'No se publica nada en el canal');
+  assert.equal(env.records.length, records, 'No se registra una advertencia nueva');
+  // TARS tampoco pasa de 3: avisa al staff sin sumar otra.
+  const sent = [];
+  await env.autoMod.apply({ id: GUILD }, { id: 'c1', async send(payload) { sent.push(payload); } },
+    [{ userId: 'user', rules: ['respeto'], messageIds: ['m9'], severity: 'media', reasons: ['insulto'] }], { confirmed: true });
+  assert.equal(env.autoMod.recentWarnings(GUILD, 'user').length, 3);
+  assert.match(sent[0].content, /Ya tiene 3\/3 advertencias/);
+  assert.match(env.records.at(-1).content, /3\/3 \(límite alcanzado/);
+  assert.match(await env.run('advertencias', { user: 'user' }), /3\/3 · límite alcanzado/);
+});
+
+test('/borrar-advertencias es exclusivo de Líder: reinicia el contador, lo registra y respeta la jerarquía', async () => {
+  const env = setup();
+  await env.run('warn', { user: 'user', motivo: 'spam' });
+  await env.run('warn', { user: 'user', motivo: 'flood' });
+  assert.match(await env.run('borrar-advertencias', { user: 'user' }), /exclusivo del rol Líder/);
+  assert.ok(env.records.some(record => /<@mod> intentó usar \*\*\/borrar-advertencias\*\* sin el rol Líder/.test(record.content || '')));
+  assert.equal(env.autoMod.recentWarnings(GUILD, 'user').length, 2);
+  assert.match(await env.run('borrar-advertencias', { actor: 'leader', user: 'user', motivo: 'apelación aceptada' }), /borrado \(2 advertencias\).*0\/3/);
+  assert.ok(env.records.some(record => /\*\*\/borrar-advertencias\*\* · <@leader> borró 2 advertencias de <@user> · motivo: apelación aceptada/.test(record.content || '')));
+  assert.match(await env.run('advertencias', { user: 'user' }), /no tiene advertencias/);
+  assert.match(await env.run('warn', { user: 'user', motivo: 'otra' }), /1\/3/);
+  assert.match(await env.run('borrar-advertencias', { actor: 'leader', user: 'pleb' }), /no tiene advertencias/);
+  assert.match(await env.run('borrar-advertencias', { actor: 'leader', user: 'leader' }), /ti mismo/);
+  assert.match(await env.run('borrar-advertencias', { actor: 'leader', user: 'highuser' }), /rol inferior/);
+  assert.match(await env.run('borrar-advertencias', { actor: 'pleb', user: 'user' }), /solo para el staff/);
+  assert.equal(env.autoMod.recentWarnings(GUILD, 'user').length, 1);
+  assert.match(await env.run('borrar-advertencias', { actor: 'owner', user: 'user' }), /borrado \(1 advertencia\)/);
 });
 
 test('/bloquear deja escribir solo al staff y /desbloquear restaura los permisos exactos', async () => {
