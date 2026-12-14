@@ -45,7 +45,7 @@ function bot(activityContext = 'Actividad de voz: 3 participantes hoy.', options
       if (name === "discord.js") return { ...discord, Client: function () { return client; } };
       if (name === "./ai") return { clearHistory: id => resets.push(id), setBudget: budget => budgets.push(budget), askAI: async (...args) => { aiCalls.push(args); return options.aiReply ?? "x".repeat(4200); } };
       if (name === './operationalLog') return { createOperationalLog: () => Object.assign(async () => {}, { withContext: (ctx, fn) => fn() }) };
-      if (name === "./keepAlive") return (_, { ready }) => { readiness = ready; };
+      if (name === "./keepAlive") return Object.assign((_, { ready }) => { readiness = ready; }, { selfPing: () => null });
       if (name === "./commandUtils") return utils;
       if (name === "./botCapabilities") return require("../src/botCapabilities");
       if (name === "./moderation") return require("../src/moderation");

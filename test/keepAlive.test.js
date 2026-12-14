@@ -51,3 +51,32 @@ test('readiness fails closed until dependencies recover, while liveness stays av
   ready = 'error'; assert.equal((await fetch(url + '/ready')).status, 503);
   ready = false; assert.equal((await fetch(url + '/ready', { method: 'HEAD' })).status, 503);
 });
+
+test('self-ping visits the public /live URL periodically and is off without RENDER_EXTERNAL_URL', async () => {
+  const logs = [];
+  const logger = { error: (...args) => logs.push(['error', ...args]), warn: (...args) => logs.push(['warn', ...args]) };
+  assert.equal(keepAlive.selfPing(undefined, { logger }), null);
+  assert.equal(keepAlive.selfPing('no es una url', { logger }), null);
+  assert.equal(keepAlive.selfPing('ftp://tars.example', { logger }), null);
+  assert.equal(logs.filter(([level]) => level === 'error').length, 2);
+
+  const calls = [];
+  let fail = false;
+  const fetchImpl = async (url, options) => {
+    calls.push({ url: String(url), options });
+    if (fail) throw Error('sin red');
+    return { text: async () => 'TARS activo' };
+  };
+  const pinger = keepAlive.selfPing('https://tars.example.onrender.com', { intervalMs: 5, fetchImpl, logger });
+  try {
+    while (calls.length < 2) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(calls[0].url, 'https://tars.example.onrender.com/live');
+    assert.ok(calls[0].options.signal instanceof AbortSignal);
+    fail = true;
+    await pinger.ping();
+    assert.deepEqual(logs.at(-1), ['warn', '[keepalive] Falló el auto-ping:', 'sin red']);
+  } finally { pinger.stop(); }
+  const count = calls.length;
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(calls.length, count);
+});

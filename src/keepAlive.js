@@ -22,4 +22,22 @@ function keepAlive(port = process.env.PORT || 3000, { ready = () => false } = {}
   return server;
 }
 
-module.exports = keepAlive;
+// Render duerme el plan gratuito tras 15 minutos sin tráfico HTTP entrante; la conexión con Discord no cuenta.
+// Visitar la URL pública (Render define RENDER_EXTERNAL_URL) pasa por su proxy y mantiene el servicio despierto.
+function selfPing(baseUrl = process.env.RENDER_EXTERNAL_URL, { intervalMs = 10 * 60 * 1000, fetchImpl = globalThis.fetch, logger = console } = {}) {
+  if (!baseUrl) return null;
+  let target;
+  try { target = new URL("/live", baseUrl); } catch { target = null; }
+  if (!target || !["http:", "https:"].includes(target.protocol)) {
+    logger.error("[keepalive] RENDER_EXTERNAL_URL no es una URL válida; auto-ping desactivado.");
+    return null;
+  }
+  const ping = () => fetchImpl(target, { signal: AbortSignal.timeout(30000), headers: { "User-Agent": "TARS keep-alive" } })
+    .then(response => response.text())
+    .catch(error => logger.warn("[keepalive] Falló el auto-ping:", error.message));
+  const timer = setInterval(ping, intervalMs);
+  timer.unref();
+  return { ping, stop: () => clearInterval(timer) };
+}
+
+module.exports = Object.assign(keepAlive, { selfPing });

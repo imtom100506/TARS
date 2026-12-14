@@ -374,6 +374,7 @@ client.on("error", error => {
 });
 
 keepAlive(undefined, { ready: () => client.isReady() && Date.now() - health.activity < 120000 && Date.now() - health.mutes < 30000 && Date.now() - health.budget < 120000 });
+keepAlive.selfPing();
 client.login(process.env.DISCORD_TOKEN).catch(error => {
   console.error("Error al conectar con Discord:", error.message);
   process.exit(1);
