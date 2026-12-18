@@ -47,6 +47,10 @@ const client = new Client({
 });
 const sendLog = createOperationalLog(client);
 const health = { activity: 0, mutes: 0, budget: 0 };
+// El registro de actividad pesa más de 1 MB y cada guardado lo sube entero a Discord.
+// Guardar cada minuto superaba el tráfico de salida que tolera el plan gratuito de Render.
+// Al apagarse se guarda igualmente; ante una caída abrupta se pierden como máximo estos minutos.
+const ACTIVITY_SAVE_MS = 10 * 60 * 1000;
 const allowRequest = createRequestLimits();
 const muteStateChannel = process.env.TARS_STATE_CHANNEL_ID || process.env.LOG_CHANNEL_ID;
 const activity = createServerActivity({ store: muteStateChannel ? createDiscordMuteStore(client, muteStateChannel,
@@ -145,9 +149,9 @@ client.once(Events.ClientReady, async () => {
   await activity.start(client.guilds.cache.values()).then(() => { health.activity = Date.now(); }).catch(activityError);
   const saveActivity = async () => {
     await activity.flush().then(() => { health.activity = Date.now(); }).catch(activityError);
-    setTimeout(saveActivity, 60000).unref();
+    setTimeout(saveActivity, ACTIVITY_SAVE_MS).unref();
   };
-  setTimeout(saveActivity, 60000).unref();
+  setTimeout(saveActivity, ACTIVITY_SAVE_MS).unref();
   console.log(`Bot conectado como: ${client.user.tag}`);
   void sendLog("conexion", { bot: client.user.tag, servidores: client.guilds.cache.size });
   const restoreMutes = async () => {
@@ -373,7 +377,7 @@ client.on("error", error => {
   void sendLog("error_fatal", { error: error.message });
 });
 
-keepAlive(undefined, { ready: () => client.isReady() && Date.now() - health.activity < 120000 && Date.now() - health.mutes < 30000 && Date.now() - health.budget < 120000 });
+keepAlive(undefined, { ready: () => client.isReady() && Date.now() - health.activity < 2 * ACTIVITY_SAVE_MS && Date.now() - health.mutes < 30000 && Date.now() - health.budget < 120000 });
 keepAlive.selfPing();
 client.login(process.env.DISCORD_TOKEN).catch(error => {
   console.error("Error al conectar con Discord:", error.message);
