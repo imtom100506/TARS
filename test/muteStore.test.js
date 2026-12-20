@@ -112,3 +112,33 @@ test('a replacement from another instance must be read before it can be overwrit
   await f.store.write('{"records":["newer","merged"]}');
   assert.equal(f.body(), '{"records":["newer","merged"]}');
 });
+
+test('compressed state reads the previous plain file, then saves and restores it as gzip', async () => {
+  const { gunzipSync } = require('node:zlib');
+  const plain = '{"version":1,"guilds":{"g":{"days":{"2026-12-18":{"voiceMs":60000}}}}}';
+  let stored = { name: 'tars-activity.json', bytes: Buffer.from(plain) }, decodedByCdn = false;
+  const message = { id: 'state', author: { id: 'bot' }, content: 'marker',
+    get attachments() { return new Map([['f', { name: stored.name, url: 'https://example.test/state' }]]); },
+    async edit(payload) {
+      assert.deepEqual(payload.attachments, []);
+      stored = { name: payload.files[0].name, bytes: payload.files[0].attachment };
+      return message;
+    } };
+  const channel = { isTextBased: () => true, messages: { fetch: async () => new Map([['state', message]]) } };
+  const client = { user: { id: 'bot' }, channels: { fetch: async () => channel } };
+  const download = async () => {
+    const bytes = decodedByCdn ? gunzipSync(stored.bytes) : stored.bytes;
+    return { ok: true, text: async () => bytes.toString('utf8'), arrayBuffer: async () => bytes };
+  };
+  const open = () => createDiscordMuteStore(client, 'state', download, 'marker', 'tars-activity.json', { compress: true });
+
+  const store = open();
+  assert.equal(await store.read(), plain);
+  const next = plain.replace('60000', '120000');
+  await store.write(next);
+  assert.equal(stored.name, 'tars-activity.json.gz');
+  assert.equal(gunzipSync(stored.bytes).toString('utf8'), next);
+  assert.equal(await open().read(), next);
+  decodedByCdn = true;
+  assert.equal(await open().read(), next);
+});

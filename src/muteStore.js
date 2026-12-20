@@ -1,8 +1,13 @@
+const { gzipSync, gunzipSync } = require("node:zlib");
+
 const MARKER = "TARS · Registro de mutes de texto · No borrar";
 const FILE_NAME = "tars-text-mutes.json";
 
 // Un mensaje del propio bot guarda el registro. No requiere disco de pago en Render.
-function createDiscordMuteStore(client, channelId, fetchImpl = global.fetch, marker = MARKER, fileName = FILE_NAME) {
+// compress: sube el archivo como .gz (el plan gratuito de Render solo incluye 5 GB de salida al mes)
+// y sigue leyendo el archivo anterior sin comprimir hasta el primer guardado.
+function createDiscordMuteStore(client, channelId, fetchImpl = global.fetch, marker = MARKER, fileName = FILE_NAME, { compress = false } = {}) {
+  const storedName = compress ? fileName + ".gz" : fileName;
   let channel, message, lastSaved, located = false, initialized = false;
   async function locate() {
     if (located) return;
@@ -22,11 +27,17 @@ function createDiscordMuteStore(client, channelId, fetchImpl = global.fetch, mar
     initialized = false;
     await locate();
     if (!message) { initialized = true; return null; }
-    const attachment = [...message.attachments.values()].find(item => item.name === fileName);
+    const files = [...message.attachments.values()];
+    const attachment = files.find(item => item.name === storedName) || files.find(item => item.name === fileName);
     if (!attachment) throw new Error("Falta el archivo del registro de mutes; no se sobrescribirá");
     const response = await fetchImpl(attachment.url, { signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw new Error("No se pudo leer el registro de mutes de Discord");
-    lastSaved = await response.text();
+    if (attachment.name === fileName) lastSaved = await response.text();
+    else {
+      // Por la cabecera gzip, no por el nombre: un CDN puede entregarlo ya descomprimido.
+      const bytes = Buffer.from(await response.arrayBuffer());
+      lastSaved = (bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes).toString("utf8");
+    }
     initialized = true;
     return lastSaved;
   }
@@ -46,7 +57,7 @@ function createDiscordMuteStore(client, channelId, fetchImpl = global.fetch, mar
     if (!initialized) throw new Error("Debe leerse correctamente el registro antes de guardarlo");
     await locate();
     const payload = { content: marker, attachments: [],
-      files: [{ attachment: Buffer.from(data, "utf8"), name: fileName }], allowedMentions: { parse: [] } };
+      files: [{ attachment: compress ? gzipSync(data) : Buffer.from(data, "utf8"), name: storedName }], allowedMentions: { parse: [] } };
     try {
       if (message && data === lastSaved) {
         // A cache hit is not evidence the remote backup still exists.

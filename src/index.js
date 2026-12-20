@@ -54,7 +54,7 @@ const ACTIVITY_SAVE_MS = 10 * 60 * 1000;
 const allowRequest = createRequestLimits();
 const muteStateChannel = process.env.TARS_STATE_CHANNEL_ID || process.env.LOG_CHANNEL_ID;
 const activity = createServerActivity({ store: muteStateChannel ? createDiscordMuteStore(client, muteStateChannel,
-  global.fetch, ACTIVITY_MARKER, 'tars-activity.json') : undefined });
+  global.fetch, ACTIVITY_MARKER, 'tars-activity.json', { compress: true }) : undefined });
 const activityError = error => { health.activity = 0; console.error('[actividad]', error.message); };
 const audit = createServerAudit({ activity });
 async function getAuditReply(guild, question, options) {
