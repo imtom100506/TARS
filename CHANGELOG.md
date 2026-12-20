@@ -1,5 +1,20 @@
 # Changelog de TARS
 
+## 2026-12-20
+
+- El registro de actividad ya no reordena ni recorre todo su historial en cada mensaje o evento de
+  voz: los contadores se purgan una vez por cambio de día y los eventos al consultar, guardar o
+  registrar auditoría. Mismo contenido guardado y mismas respuestas; mucha menos CPU con un año de datos.
+- Métricas de IA sin coste de tokens: `[IA:uso]` en el log del proceso por cada solicitud (tokens de
+  entrada, salida, en caché y de razonamiento, latencia y error) y `GET /metrics` con
+  `TARS_METRICS_TOKEN` (solicitudes, interacciones, errores, promedios, latencia p50/p95 y presupuestos).
+- `!tars` ya no envía a la IA el propio mensaje dos veces (como pregunta y dentro del contexto reciente).
+- `src/` organizado por áreas (`ai/`, `activity/`, `bot/`, `moderation/`, `storage/`, `infra/`) y
+  `src/config.js` para rutas y límites compartidos. Sin cambios de comportamiento.
+- README reescrito y documentación técnica en `docs/`.
+- Node 24.24.0 (correcciones de seguridad de TLS y HTTP/2) en Docker, CI y `npm start`;
+  discord.js 14.28.1, dotenv 18 (en modo silencioso, como antes) y `actions/setup-node` v7.2.0.
+
 ## 2026-12-11
 
 - Las advertencias se detienen en 3/3 (7 días). Con 3, `/warn` no registra otra y muestra

@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { ChannelType, PermissionsBitField, PermissionFlagsBits: P } = require("discord.js");
-const { createTextMutes, TEXT_PERMISSIONS } = require("../src/textMute");
+const { createTextMutes, TEXT_PERMISSIONS } = require("../src/moderation/textMute");
 
 function fixture() {
   const files = new Map(), channels = new Map(), edits = [];

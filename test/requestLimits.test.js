@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createRequestLimits } = require('../src/requestLimits');
+const { createRequestLimits } = require('../src/bot/requestLimits');
 test('per-user and per-guild sliding limits reject excess requests and recover without extending the window', () => {
   let at = 0; const allow = createRequestLimits({ now: () => at, userLimit: 2, guildLimit: 3 });
   assert.equal(allow('a', 'g'), true); assert.equal(allow('a', 'g'), true);

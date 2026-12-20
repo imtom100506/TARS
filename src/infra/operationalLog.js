@@ -20,7 +20,7 @@ function moderationLine(type, fields) {
   return `${MODERATION_TYPES.get(type)} · ${parts.join(' · ')}`;
 }
 function defaultModerationChannels() {
-  try { return Object.fromEntries(Object.entries(require('../config/automod.json')).map(([guildId, item]) => [guildId, item.alertChannelId])); }
+  try { return Object.fromEntries(Object.entries(require('../../config/automod.json')).map(([guildId, item]) => [guildId, item.alertChannelId])); }
   catch { return {}; }
 }
 function metadata(key, value) {

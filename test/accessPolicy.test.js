@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Collection, ChannelType: T, PermissionFlagsBits: P } = require('discord.js');
-const { activityVisibility, hasModeratorRole, canReadAudit } = require('../src/accessPolicy');
+const { activityVisibility, hasModeratorRole, canReadAudit } = require('../src/bot/accessPolicy');
 function fixture() {
   const member = { id: 'u', permissions: { has: () => true } };
   const channels = new Collection();
@@ -49,7 +49,7 @@ test('authorization uses exact role IDs and refreshed audit permissions', async 
 });
 
 test('staff membership covers owner, administrators and configured roles; history needs both permissions', async () => {
-  const { isStaffMember, canReadHistory } = require('../src/accessPolicy');
+  const { isStaffMember, canReadHistory } = require('../src/bot/accessPolicy');
   const guild = { id: 'g', ownerId: 'o', members: { fetch: async ({ user, force }) => { assert.equal(force, true); return { id: user }; } } };
   const env = { TARS_MODERATOR_ROLE_IDS: 'mod' };
   assert.equal(isStaffMember({ id: 'o' }, guild, env), true);

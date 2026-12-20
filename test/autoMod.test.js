@@ -1,8 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { inviteCodes, scanText, createSpamTracker } = require('../src/autoModFilter');
-const { buildReview, parseVerdict } = require('../src/autoModReview');
-const { createAutoMod } = require('../src/autoMod');
+const { inviteCodes, scanText, createSpamTracker } = require('../src/moderation/autoModFilter');
+const { buildReview, parseVerdict } = require('../src/moderation/autoModReview');
+const { createAutoMod } = require('../src/moderation/autoMod');
 
 const GUILD = '100', ALERT = '900', CHANNEL = '500';
 const config = { [GUILD]: { alertChannelId: ALERT, staffRoleIds: ['77'], threatWaitMinutes: 5, threatTimeoutDays: 28 } };

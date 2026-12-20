@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Collection, ChannelType: T, PermissionFlagsBits: P } = require('discord.js');
-const { createChannelKnowledge, isContentQuestion, SOURCES } = require('../src/channelKnowledge');
+const { createChannelKnowledge, isContentQuestion, SOURCES } = require('../src/bot/channelKnowledge');
 const at = Date.parse('2026-11-10T04:00:00Z');
 function fixture({ allowed = true, publicSource = true, error = false, archived = false, rows, maxPages = 2 } = {}) {
   let fetches = 0;

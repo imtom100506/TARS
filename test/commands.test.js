@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const { EventEmitter } = require("node:events");
-const utils = require("../src/commandUtils");
+const utils = require("../src/bot/commandUtils");
 process.env.TARS_MODERATOR_ROLE_IDS = 'test-moderator';
 
 test("summary limits and defaults are strict", () => {
@@ -43,25 +43,25 @@ function bot(activityContext = 'Actividad de voz: 3 participantes hoy.', options
     require(name) {
       if (name === "dotenv") return { config() {} };
       if (name === "discord.js") return { ...discord, Client: function () { return client; } };
-      if (name === "./ai") return { clearHistory: id => resets.push(id), setBudget: budget => budgets.push(budget), askAI: async (...args) => { aiCalls.push(args); return options.aiReply ?? "x".repeat(4200); } };
-      if (name === './operationalLog') return { createOperationalLog: () => Object.assign(async () => {}, { withContext: (ctx, fn) => fn() }) };
-      if (name === "./keepAlive") return Object.assign((_, { ready }) => { readiness = ready; }, { selfPing: () => null });
-      if (name === "./commandUtils") return utils;
-      if (name === "./botCapabilities") return require("../src/botCapabilities");
-      if (name === "./moderation") return require("../src/moderation");
-      if (name === "./textMute") return { createTextMutes: () => ({ mute: async (...args) => muteCalls.push(args), isMuted: async (_, userId) => options.mutedUser === userId }) };
-      if (name === "./muteStore") return require("../src/muteStore");
-      if (name === './activityReply') return require('../src/activityReply');
-      if (name === './activityQuery') return require('../src/activityQuery');
-      if (name === './channelKnowledge' && options.knowledge) return {
-        isContentQuestion: require('../src/channelKnowledge').isContentQuestion,
+      if (name === "./ai/ai") return { clearHistory: id => resets.push(id), setBudget: budget => budgets.push(budget), askAI: async (...args) => { aiCalls.push(args); return options.aiReply ?? "x".repeat(4200); } };
+      if (name === './infra/operationalLog') return { createOperationalLog: () => Object.assign(async () => {}, { withContext: (ctx, fn) => fn() }) };
+      if (name === "./infra/keepAlive") return Object.assign((_, { ready }) => { readiness = ready; }, { selfPing: () => null });
+      if (name === "./bot/commandUtils") return utils;
+      if (name === "./bot/botCapabilities") return require("../src/bot/botCapabilities");
+      if (name === "./moderation/moderation") return require("../src/moderation/moderation");
+      if (name === "./moderation/textMute") return { createTextMutes: () => ({ mute: async (...args) => muteCalls.push(args), isMuted: async (_, userId) => options.mutedUser === userId }) };
+      if (name === "./storage/muteStore") return require("../src/storage/muteStore");
+      if (name === './activity/activityReply') return require('../src/activity/activityReply');
+      if (name === './activity/activityQuery') return require('../src/activity/activityQuery');
+      if (name === './bot/channelKnowledge' && options.knowledge) return {
+        isContentQuestion: require('../src/bot/channelKnowledge').isContentQuestion,
         createChannelKnowledge: () => ({ read: options.knowledge }),
       };
-      if (name === './serverAudit') return { auditRequested: require('../src/serverAudit').auditRequested,
+      if (name === './activity/serverAudit') return { auditRequested: require('../src/activity/serverAudit').auditRequested,
         createServerAudit: () => ({ reply: async (...args) => { auditCalls.push(args); return options.auditReply || 'Consulta de auditoría; sin acciones.'; } }) };
-      if (name === './serverActivity') return { createServerActivity: () => ({ message: async () => {}, context: async (...args) => { activityCalls.push(args); return activityContext; } }) };
-      if (name === "./boundedMap") return require("../src/boundedMap");
-      if (["./usageBudget", "./deleteMessages"].includes(name)) return require(`../src/${name.slice(2)}`);
+      if (name === './activity/serverActivity') return { createServerActivity: () => ({ message: async () => {}, context: async (...args) => { activityCalls.push(args); return activityContext; } }) };
+      if (name === "./storage/boundedMap") return require("../src/storage/boundedMap");
+      if (["./ai/usageBudget", "./moderation/deleteMessages"].includes(name)) return require(`../src/${name.slice(2)}`);
       if (name.startsWith('./')) return require(`../src/${name.slice(2)}`);
       if (name.startsWith('node:')) return require(name);
       throw new Error(name);
@@ -191,7 +191,7 @@ test('greetings omit activity context for slash and prefix conversations', async
 });
 
 test('slash and prefix activity metrics stay conversational and bypass LLM rewriting', async () => {
-  const { createServerActivity } = require('../src/serverActivity');
+  const { createServerActivity } = require('../src/activity/serverActivity');
   const guild = { ...activityGuild(), voiceStates: { cache: new Map() } };
   const tracker = createServerActivity({ store: { read: async () => null, write: async () => {} }, now: () => Date.parse('2026-11-05T21:18:00Z') });
   const context = await tracker.context(guild, 'actividad');
@@ -276,7 +276,7 @@ test("voice disconnect checks role and never resolves a target by username", asy
 });
 
 test('kick and mute orders with a mention run as commands even with audit words', async () => {
-  const { isAuditQuery } = require('../src/commandIntent');
+  const { isAuditQuery } = require('../src/bot/commandIntent');
   assert.equal(isAuditQuery('expulsa a <@123> que molesta'), false);
   assert.equal(isAuditQuery('kick a <@123> que está gritando'), false);
   assert.equal(isAuditQuery('mutea a <@123> por 10 minutos que se calme'), false);
@@ -351,7 +351,7 @@ test("prefix and slash moderation bypass AI even with command words in the nickn
 
 test('removed command is absent from help and ignored in slash and prefix', async () => {
   const { client, aiCalls } = bot();
-  assert.doesNotMatch(require('../src/botCapabilities').HELP, /privacidad/i);
+  assert.doesNotMatch(require('../src/bot/botCapabilities').HELP, /privacidad/i);
   const request = interaction('privacidad', 'estado');
   await client.listeners('interactionCreate')[0](request);
   assert.equal(request.replies.length, 0);
@@ -401,6 +401,18 @@ test('summaries and recent chat context require Read Message History in the chan
   const allowed = interaction('tars', 'Hola', guild); allowed.channel = channel(true, fetched);
   await client.listeners('interactionCreate')[0](allowed);
   assert.match(aiCalls.at(-1)[2].context, /secreto anterior/);
+});
+
+test('a prefix request is sent once as the question, not repeated in the recent channel context', async () => {
+  const { client, aiCalls } = bot(); const receive = client.listeners('messageCreate')[0];
+  const channel = { id: 'c1', sendTyping: async () => {} };
+  await receive({ id: 'm1', content: 'alguien vio el partido?', author: { id: '2', username: 'otro' }, channel });
+  await receive({ id: 'm2', content: '!tars qué opinas del partido de ayer', author: { id: '1', username: 'tester' },
+    channel, reply: async () => {} });
+  const [, question, options] = aiCalls.at(-1);
+  assert.equal(question, 'qué opinas del partido de ayer');
+  assert.match(options.context, /otro: alguien vio el partido\?/);
+  assert.doesNotMatch(options.context, /!tars qué opinas/);
 });
 
 test('a text-muted member cannot use TARS publicly, except private help and reset', async () => {

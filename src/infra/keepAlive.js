@@ -1,9 +1,34 @@
 const { createServer } = require("node:http");
+const { createHash, timingSafeEqual } = require("node:crypto");
 const { legalPage } = require("./legalPages");
 
-function keepAlive(port = process.env.PORT || 3000, { ready = () => false } = {}) {
+// El servicio de Render es público: /metrics solo existe con TARS_METRICS_TOKEN (mínimo 16 caracteres)
+// y exige la cabecera «Authorization: Bearer <token>». Nunca se acepta el token en la URL.
+const MIN_TOKEN_LENGTH = 16;
+const digest = value => createHash("sha256").update(String(value)).digest();
+function bearerMatches(header, token) {
+  const match = /^Bearer\s+(.+)$/i.exec(header || "");
+  return !!match && timingSafeEqual(digest(match[1].trim()), digest(token));
+}
+
+function keepAlive(port = process.env.PORT || 3000, { ready = () => false, metrics = null,
+  metricsToken = process.env.TARS_METRICS_TOKEN } = {}) {
+  const metricsEnabled = typeof metrics === "function" && typeof metricsToken === "string" && metricsToken.length >= MIN_TOKEN_LENGTH;
+  if (metricsToken && !metricsEnabled) console.warn(`[metricas] TARS_METRICS_TOKEN debe tener al menos ${MIN_TOKEN_LENGTH} caracteres; /metrics queda desactivado.`);
   const server = createServer((req, res) => {
     const route = req.url.split("?")[0].replace(/(.)\/+$/, "$1");
+    if (metricsEnabled && route === "/metrics" && ["GET", "HEAD"].includes(req.method)) {
+      const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+      if (!bearerMatches(req.headers.authorization, metricsToken)) {
+        res.writeHead(401, { ...headers, "WWW-Authenticate": 'Bearer realm="tars-metrics"' });
+        return void res.end(req.method === "HEAD" ? undefined : '{"error":"No autorizado"}');
+      }
+      let body;
+      try { body = JSON.stringify(metrics()); }
+      catch { res.writeHead(500, headers); return void res.end(req.method === "HEAD" ? undefined : '{"error":"Métricas no disponibles"}'); }
+      res.writeHead(200, headers);
+      return void res.end(req.method === "HEAD" ? undefined : body);
+    }
     const legal = ["GET", "HEAD"].includes(req.method) ? legalPage(route) : null;
     if (legal) {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=3600",

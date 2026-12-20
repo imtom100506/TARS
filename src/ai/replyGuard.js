@@ -1,4 +1,4 @@
-const { scanText } = require('./autoModFilter');
+const { scanText } = require('../moderation/autoModFilter');
 
 // La moderación automática ignora los mensajes de bots. Para que nadie la esquive pidiéndole a TARS
 // que repita algo, una respuesta pública no puede llevar enlaces peligrosos ni repetir una señal

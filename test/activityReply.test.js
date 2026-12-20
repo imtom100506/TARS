@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createServerActivity } = require('../src/serverActivity');
-const { activityReply, duration } = require('../src/activityReply');
+const { createServerActivity } = require('../src/activity/serverActivity');
+const { activityReply, duration } = require('../src/activity/activityReply');
 
 async function scenario() {
   let time = Date.parse('2026-11-05T21:18:00Z'), saved;

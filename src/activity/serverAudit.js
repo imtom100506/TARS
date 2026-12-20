@@ -1,8 +1,8 @@
 const { AuditLogEvent: A, PermissionFlagsBits: P } = require('discord.js');
 const { day, period } = require('./serverActivity');
 const { hourlyQuery } = require('./activityHours');
-const { canReadAudit } = require('./accessPolicy');
-const { BoundedMap } = require('./boundedMap');
+const { canReadAudit } = require('../bot/accessPolicy');
+const { BoundedMap } = require('../storage/boundedMap');
 const { isVoiceEndQuestion, normalize } = require('./activityQuery');
 const clean = text => String(text || '').replace(/[\r\n]/g, ' ').slice(0, 180);
 function auditRequested(text) {

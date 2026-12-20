@@ -1,7 +1,7 @@
 process.env.TARS_MODERATOR_ROLE_IDS = 'moderator-role';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { parseDelete, deleteMessages, confirmDelete } = require('../src/deleteMessages');
+const { parseDelete, deleteMessages, confirmDelete } = require('../src/moderation/deleteMessages');
 let sequence = 0;
 function fixture() {
   const replies = [], deleted = [], logs = []; let time = 2000000000, role = true, allowed = true, clear = 0;

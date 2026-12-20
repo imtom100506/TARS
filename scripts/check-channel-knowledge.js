@@ -1,7 +1,7 @@
 // Read-only REST smoke check: no Gateway login, messages sent, or LLM requests.
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 const { Client, ClientUser, Routes } = require('discord.js');
-const { createChannelKnowledge, SOURCES } = require('../src/channelKnowledge');
+const { createChannelKnowledge, SOURCES } = require('../src/bot/channelKnowledge');
 async function main() {
   if (!process.env.DISCORD_TOKEN) throw Error('Falta DISCORD_TOKEN.');
   const client = new Client({ intents: [], rest: { timeout: 15000 } });

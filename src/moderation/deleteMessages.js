@@ -1,7 +1,7 @@
 const { PermissionFlagsBits } = require('discord.js');
-const { hasModeratorRole } = require('./accessPolicy');
-const { MARKER } = require('./muteStore');
-const { MARKER: ACTIVITY_MARKER } = require('./serverActivity');
+const { hasModeratorRole } = require('../bot/accessPolicy');
+const { MARKER } = require('../storage/muteStore');
+const { MARKER: ACTIVITY_MARKER } = require('../activity/serverActivity');
 const active = new Set();
 const pending = new Map();
 const USAGE = 'Usa !borrar 10 o !borrar @usuario 10 (entre 1 y 100).';

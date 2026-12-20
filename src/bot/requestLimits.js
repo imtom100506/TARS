@@ -1,4 +1,4 @@
-const { BoundedMap } = require('./boundedMap');
+const { BoundedMap } = require('../storage/boundedMap');
 function createRequestLimits({ now = Date.now, userLimit = 6, guildLimit = 30 } = {}) {
   const users = new BoundedMap(2000), guilds = new BoundedMap(200);
   return (userId, guildId = 'dm') => {

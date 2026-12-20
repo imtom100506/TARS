@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
 
-const { withAIRetry } = require("../src/aiRetry");
+const { withAIRetry } = require("../src/ai/aiRetry");
 
 test("503 retries with increasing delays and returns recovered response", async () => {
   let calls = 0;

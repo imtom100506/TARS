@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createServerActivity } = require('../src/serverActivity');
-const { createServerAudit, auditRequested } = require('../src/serverAudit');
-const { isActivityQuestion } = require('../src/activityQuery');
-const { activityReply } = require('../src/activityReply');
+const { createServerActivity } = require('../src/activity/serverActivity');
+const { createServerAudit, auditRequested } = require('../src/activity/serverAudit');
+const { isActivityQuestion } = require('../src/activity/activityQuery');
+const { activityReply } = require('../src/activity/activityReply');
 
 test('screenshot wording reads persisted voice events at Chile time, excluding bots and private channels', async () => {
   let time = Date.parse('2026-11-09T23:30:00Z'), saved;

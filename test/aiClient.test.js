@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createAI, retryAfter } = require('../src/aiClient');
+const { createAI, retryAfter } = require('../src/ai/aiClient');
 const env = { GROQ_API_KEY: 'test', CLOUDFLARE_API_TOKEN: 'test', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32) };
 const ok = text => new Response(JSON.stringify({ choices: [{ message: { content: text }, finish_reason: 'stop' }] }));
 const fail = (status, headers = {}) => new Response('{}', { status, headers });
@@ -191,7 +191,7 @@ test('AI evicts old users without clearing recently used histories', async () =>
 
 test('provider fallback emits operational metadata without prompt or credentials', async () => {
   const events = [];
-  const { createAI } = require('../src/aiClient');
+  const { createAI } = require('../src/ai/aiClient');
   const ai = createAI({ env: { GROQ_API_KEY: 'secret-key' }, wait: async () => {}, fetchImpl: async () => new Response('{}', { status: 401 }) });
   await assert.rejects(ai.askAI('u', 'private question', { onProviderFailure: data => events.push(data) }));
   assert.equal(events.length, 1); assert.equal(events[0].proveedor, 'Groq');
@@ -199,7 +199,7 @@ test('provider fallback emits operational metadata without prompt or credentials
 });
 
 test('conversation scopes isolate DMs, public channels, servers and users', async () => {
-  const { conversationScope } = require('../src/conversationScope');
+  const { conversationScope } = require('../src/ai/conversationScope');
   const payloads = [];
   const ai = make(async (_, init) => { payloads.push(JSON.parse(init.body)); return ok('ok'); });
   const privateScope = conversationScope({ channelId: 'dm-channel', userId: 'u' });

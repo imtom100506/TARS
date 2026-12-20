@@ -1,5 +1,6 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { dataPath } = require("../config");
 const { ChannelType, PermissionFlagsBits: P } = require("discord.js");
 
 // No tocar Connect, Speak, MuteMembers ni ningún otro permiso de voz.
@@ -9,7 +10,7 @@ const supportsTextMute = channel => channel && !channel.isThread() &&
   channel.type !== ChannelType.GuildCategory && channel.permissionOverwrites &&
   (channel.isTextBased() || channel.type === ChannelType.GuildForum || channel.type === ChannelType.GuildMedia);
 
-function createTextMutes({ file = path.join(process.env.TARS_DATA_DIR || path.join(__dirname, "..", "data"), "text-mutes.json"),
+function createTextMutes({ file = dataPath("text-mutes.json"),
   now = Date.now, storage = fs, store } = {}) {
   let records;
   let queue = Promise.resolve();

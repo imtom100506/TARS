@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createOperationalLog } = require('../src/operationalLog');
+const { createOperationalLog } = require('../src/infra/operationalLog');
 test('DM logs and cross-guild logs never reach a server, including nested asynchronous work', async () => {
   const sent = [], fetched = [];
   const log = createOperationalLog({ channels: { fetch: async id => {

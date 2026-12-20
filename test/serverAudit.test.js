@@ -1,8 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Collection, AuditLogEvent: A } = require('discord.js');
-const { createServerActivity } = require('../src/serverActivity');
-const { createServerAudit, auditRequested } = require('../src/serverAudit');
+const { createServerActivity } = require('../src/activity/serverActivity');
+const { createServerAudit, auditRequested } = require('../src/activity/serverAudit');
 function fixture({ allowed = true, requesterAllowed = true, maxPages = 10 } = {}) {
   let at = Date.parse('2026-11-05T21:00:00Z');
   let saved, entries = new Collection(), calls = 0, fail = false;

@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createUsageBudget } = require('../src/usageBudget');
+const { createUsageBudget } = require('../src/ai/usageBudget');
 
 test('six requests fit per minute; limits persist and expire without clearing history', async () => {
   let time = 1000, saved;

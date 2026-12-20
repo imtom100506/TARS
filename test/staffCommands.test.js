@@ -1,8 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { PermissionFlagsBits: P } = require('discord.js');
-const { createStaffCommands } = require('../src/staffCommands');
-const { createAutoMod } = require('../src/autoMod');
+const { createStaffCommands } = require('../src/moderation/staffCommands');
+const { createAutoMod } = require('../src/moderation/autoMod');
 
 const GUILD = '100', ALERT = '900', STAFF_ROLE = '77', LEADER_ROLE = '78';
 const config = { [GUILD]: { alertChannelId: ALERT, staffRoleIds: [STAFF_ROLE, LEADER_ROLE], leaderRoleIds: [LEADER_ROLE], threatWaitMinutes: 5, threatTimeoutDays: 28 } };

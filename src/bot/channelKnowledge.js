@@ -1,7 +1,7 @@
 const { PermissionFlagsBits: P, ChannelType } = require('discord.js');
 const { activityVisibility } = require('./accessPolicy');
-const { normalize } = require('./activityQuery');
-const { day, period } = require('./serverActivity');
+const { normalize } = require('../activity/activityQuery');
+const { day, period } = require('../activity/serverActivity');
 
 const SOURCES = { noticias: '1568787404339290202', biblioteca: '1501665090792063067' };
 function contentSources(question) {

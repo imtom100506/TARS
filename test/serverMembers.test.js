@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createServerMembers, isMemberCountQuestion } = require('../src/serverMembers');
+const { createServerMembers, isMemberCountQuestion } = require('../src/activity/serverMembers');
 
 function fixture() {
   const members = new Map(['online', 'idle', 'dnd', 'offline', undefined].map((status, id) =>

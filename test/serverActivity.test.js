@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createServerActivity, day, period } = require('../src/serverActivity');
+const { createServerActivity, day, period } = require('../src/activity/serverActivity');
 
 function fixture(raw = null) {
   let time = Date.parse('2026-11-05T15:00:00Z');
@@ -213,6 +213,27 @@ test('event and daily/hourly retention apply to loads, reads and flushes without
   assert.deepEqual(await next.tracker.events('g'), []);
   await next.tracker.flush();
   assert.deepEqual(JSON.parse(next.raw()).guilds.g.events, []);
+});
+
+test('a year of hourly history does not make every message rescan it, and the daily cutoff still prunes', async () => {
+  const HOUR = 3600000, start = Date.parse('2026-11-05T15:00:00Z');
+  const hours = {};
+  for (let h = 0; h < 8760; h++) hours[Math.floor((start - h * HOUR) / HOUR) * HOUR] = { users: {}, joins: 0, leaves: 0 };
+  const raw = JSON.stringify({ version: 1, guilds: { g: { since: start - 400 * 86400000, days: {}, hours, hourlySince: start - 400 * 86400000 } } });
+  let time = start, saved;
+  const tracker = createServerActivity({ now: () => time, store: { read: async () => raw, write: async value => { saved = value; } } });
+  const message = { guild: { id: 'g' }, author: { id: 'u' }, channelId: 'a', attachments: { size: 0 } };
+  await tracker.message(message);
+  const began = process.hrtime.bigint();
+  for (let i = 0; i < 2000; i++) await tracker.message(message);
+  // Antes cada mensaje recorría las 8.760 horas (~23 ms medidos); 2.000 mensajes tardaban ~45 s.
+  assert.ok(Number(process.hrtime.bigint() - began) / 1e6 < 3000, 'Los mensajes no deben reescanear todo el historial');
+  time += 2 * 86400000;
+  await tracker.message(message);
+  await tracker.flush();
+  const kept = Object.keys(JSON.parse(saved).guilds.g.hours).map(Number);
+  const cutoff = day(time - 364 * 86400000);
+  assert.ok(kept.every(hour => day(hour) >= cutoff), 'Al cambiar el día de corte se purgan las horas antiguas');
 });
 
 test('daily retention keeps inclusive cutoff, bounds hourly history and rejects invalid configuration', async () => {

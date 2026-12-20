@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { compactResponse, responseLimit } = require('../src/responsePolicy');
+const { compactResponse, responseLimit } = require('../src/ai/responsePolicy');
 
 test('short text is unchanged and long unpunctuated output is bounded', () => {
   assert.equal(responseLimit('hola'), 600);

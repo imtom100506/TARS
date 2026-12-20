@@ -1,5 +1,5 @@
 const { PermissionFlagsBits: P, ChannelType } = require('discord.js');
-const configured = require('../config/moderation-roles.json');
+const configured = require('../../config/moderation-roles.json');
 function hasModeratorRole(member, guildId, env = process.env) {
   const override = env.TARS_MODERATOR_ROLE_IDS?.split(',').map(s => s.trim()).filter(Boolean);
   const ids = override?.length ? override : configured[guildId] || [];

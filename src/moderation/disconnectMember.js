@@ -1,6 +1,6 @@
 const { PermissionFlagsBits: P } = require('discord.js');
-const { hasModeratorRole, isStaffMember } = require('./accessPolicy');
-const { mentionedUserId } = require('./commandUtils');
+const { hasModeratorRole, isStaffMember } = require('../bot/accessPolicy');
+const { mentionedUserId } = require('../bot/commandUtils');
 async function disconnectMember(ctx, text, sendLog, { isStaff = isStaffMember } = {}) {
   const guild = ctx.guild;
   const actor = await guild.members.fetch({ user: ctx.user.id, force: true });

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { startRadarPresence } = require('../src/radarPresence.cjs');
+const { startRadarPresence } = require('../src/infra/radarPresence.cjs');
 
 const logger = {info(){}, warn(){}, error(){}};
 test('RADAR remains optional when no token is configured', () => {

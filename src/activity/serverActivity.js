@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { dataPath } = require('../config');
 const { HOUR, hourKey, hourLabel, hourlyQuery } = require('./activityHours');
 const { isVoiceEndQuestion, normalize: normalizeText } = require('./activityQuery');
 const EXPLICIT_PERIOD = /\b(?:hoy|ayer|anteayer|anoche|anteanoche|semana|mes|dias?|histor\w*|madrugada|tarde|noche)\b|\d{4}-\d{2}-\d{2}|\ba las\s+\d|\b(?:de|entre|desde)(?: las)?\s+\d/;
@@ -48,12 +49,19 @@ function period(text, today) {
 }
 
 function createServerActivity({ store, now = Date.now, dailyRetentionDays = Number(process.env.TARS_ACTIVITY_RETENTION_DAYS || 365),
-  file = path.join(process.env.TARS_DATA_DIR || path.join(__dirname, '..', 'data'), 'server-activity.json') } = {}) {
+  file = dataPath('server-activity.json') } = {}) {
   let data, queue = Promise.resolve();
+  // Día de corte de la última purga de días/horas. Recorrer las ~8.760 horas guardadas cuesta
+  // decenas de milisegundos; solo hace falta cuando el corte avanza (una vez al día).
+  let prunedCutoff = null;
   if (!Number.isInteger(dailyRetentionDays) || dailyRetentionDays < 1 || dailyRetentionDays > 3650) throw new Error('TARS_ACTIVITY_RETENTION_DAYS debe estar entre 1 y 3650.');
   const sessions = new Map();
-  const serial = fn => {
-    const task = queue.then(async () => { await load(); prune(); return fn(); });
+  const WRITE_ONLY = { events: false };
+  // events: false en operaciones que no leen ni añaden eventos (mensajes, voz, miembros). Toda
+  // lectura (events, context), recordEvent y cada guardado siguen purgando eventos antes de usarlos,
+  // así que las respuestas y el estado persistido son idénticos.
+  const serial = (fn, { events = true } = {}) => {
+    const task = queue.then(async () => { await load(); prune({ events }); return fn(); });
     queue = task.catch(() => {});
     return task;
   };
@@ -79,13 +87,19 @@ function createServerActivity({ store, now = Date.now, dailyRetentionDays = Numb
     prune();
   }
   const cutoffDay = () => shift(day(now()), -(dailyRetentionDays - 1));
-  function prune() {
+  function prune({ events = true } = {}) {
     if (!data) return;
     const cutoff = cutoffDay(), eventCutoff = now() - 45 * 86400000;
+    // Ningún contador se crea con fecha anterior al corte (message y accrue lo comprueban; el resto usa
+    // la hora actual), así que mientras el corte no cambie no puede haber días u horas que purgar.
+    const counters = cutoff !== prunedCutoff;
+    prunedCutoff = cutoff;
     for (const g of Object.values(data.guilds)) {
-      for (const date of Object.keys(g.days)) if (date < cutoff) delete g.days[date];
-      for (const hour of Object.keys(g.hours || {})) if (day(Number(hour)) < cutoff) delete g.hours[hour];
-      if (g.events) {
+      if (counters) {
+        for (const date of Object.keys(g.days)) if (date < cutoff) delete g.days[date];
+        for (const hour of Object.keys(g.hours || {})) if (day(Number(hour)) < cutoff) delete g.hours[hour];
+      }
+      if (events && g.events) {
         // Separate caps: frequent voice changes (e.g. self-mute toggles) must not evict audit history.
         const recent = g.events.filter(e => e.at >= eventCutoff).sort((a, b) => a.at - b.at);
         g.events = [...recent.filter(e => e.source === 'audit').slice(-5000), ...recent.filter(e => e.source !== 'audit').slice(-5000)]
@@ -160,11 +174,11 @@ function createServerActivity({ store, now = Date.now, dailyRetentionDays = Numb
   }
   return {
     start: guilds => serial(async () => { for (const g of guilds) seed(g); await save(); }),
-    sync: g => serial(() => seed(g)),
+    sync: g => serial(() => seed(g), WRITE_ONLY),
     pause: guildIds => serial(() => {
       checkpoint(now());
       for (const [k, s] of sessions) if (guildIds.includes(s.guildId)) sessions.delete(k);
-    }),
+    }, WRITE_ONLY),
     flush: () => serial(async () => { checkpoint(now()); await save(); }),
     recordEvent: (guildId, event) => serial(() => {
       const g = guild(guildId);
@@ -190,7 +204,7 @@ function createServerActivity({ store, now = Date.now, dailyRetentionDays = Numb
         }
         sessions.set(k, { guildId: gid, userId: uid, channelId: newState.channelId, at: time,
           observedSince: active?.observedSince ?? time, unknownStart: active?.unknownStart ?? !!oldState.channelId });
-      });
+      }, WRITE_ONLY);
     },
     message: message => {
       const time = message.createdTimestamp || now();
@@ -200,14 +214,14 @@ function createServerActivity({ store, now = Date.now, dailyRetentionDays = Numb
           row.messages++;
           row.attachments += message.attachments?.size || 0;
         }
-      });
+      }, WRITE_ONLY);
     },
     member: (member, joined) => {
       const time = now();
       return serial(() => { if (!member.user.bot) {
         bucket(member.guild.id, day(time))[joined ? 'joins' : 'leaves']++;
         hourlyBucket(member.guild.id, time)[joined ? 'joins' : 'leaves']++;
-      } });
+      } }, WRITE_ONLY);
     },
     context: (g, question = '', requesterId, { canViewChannel, historyRestricted = typeof canViewChannel === 'function' } = {}) => serial(() => {
       if (!g) return '';

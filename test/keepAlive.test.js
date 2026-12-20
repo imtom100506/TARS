@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
-const keepAlive = require("../src/keepAlive");
+const keepAlive = require("../src/infra/keepAlive");
 
 test("native HTTP health endpoint supports GET/HEAD and rejects other paths", async t => {
   const server = keepAlive(0);
@@ -50,6 +50,28 @@ test('readiness fails closed until dependencies recover, while liveness stays av
   assert.equal(ok.status, 200); assert.equal(ok.headers.get('cache-control'), 'no-store');
   ready = 'error'; assert.equal((await fetch(url + '/ready')).status, 503);
   ready = false; assert.equal((await fetch(url + '/ready', { method: 'HEAD' })).status, 503);
+});
+
+test('/metrics stays hidden without a strong token and requires the bearer header', async t => {
+  const start = options => { const server = keepAlive(0, options); t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); })); return server; };
+  const metrics = () => ({ total: { tokens: { total: 42 } } });
+  const disabled = start({ metrics, metricsToken: undefined });
+  const weak = start({ metrics, metricsToken: 'corto' });
+  const enabled = start({ metrics, metricsToken: 'token-de-prueba-largo' });
+  await Promise.all([disabled, weak, enabled].map(server => once(server, 'listening')));
+  const url = server => `http://127.0.0.1:${server.address().port}/metrics`;
+  assert.equal((await fetch(url(disabled))).status, 404);
+  assert.equal((await fetch(url(weak), { headers: { Authorization: 'Bearer corto' } })).status, 404);
+  const denied = await fetch(url(enabled));
+  assert.equal(denied.status, 401); assert.equal(denied.headers.get('cache-control'), 'no-store');
+  assert.doesNotMatch(await denied.text(), /42/);
+  assert.equal((await fetch(url(enabled) + '?token=token-de-prueba-largo')).status, 401, 'El token nunca se acepta en la URL');
+  assert.equal((await fetch(url(enabled), { headers: { Authorization: 'Bearer otro-token-equivocado' } })).status, 401);
+  const ok = await fetch(url(enabled), { headers: { Authorization: 'Bearer token-de-prueba-largo' } });
+  assert.equal(ok.status, 200);
+  assert.match(ok.headers.get('content-type'), /^application\/json/);
+  assert.deepEqual(await ok.json(), { total: { tokens: { total: 42 } } });
+  assert.equal((await fetch(url(enabled), { method: 'POST', headers: { Authorization: 'Bearer token-de-prueba-largo' } })).status, 404);
 });
 
 test('self-ping visits the public /live URL periodically and is off without RENDER_EXTERNAL_URL', async () => {

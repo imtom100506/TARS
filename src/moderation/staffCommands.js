@@ -1,6 +1,6 @@
 const { SlashCommandBuilder, PermissionFlagsBits: P, InteractionContextType, ChannelType } = require('discord.js');
 const { parseDuration } = require('./moderation');
-const { BoundedMap } = require('./boundedMap');
+const { BoundedMap } = require('../storage/boundedMap');
 
 // Cada comando exige el rol de staff y, además, el permiso de Discord de su acción: TARS no presta sus
 // propios permisos. El mismo permiso oculta el comando a quien no lo tiene.

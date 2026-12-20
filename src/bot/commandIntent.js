@@ -1,5 +1,5 @@
-const { auditRequested } = require('./serverAudit');
-const { parseModeration } = require('./moderation');
+const { auditRequested } = require('../activity/serverAudit');
+const { parseModeration } = require('../moderation/moderation');
 const { isContentQuestion } = require('./channelKnowledge');
 
 // Orden de desconectar de voz: solo al inicio del mensaje.

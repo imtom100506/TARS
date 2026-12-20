@@ -1,6 +1,6 @@
 const { PermissionFlagsBits } = require("discord.js");
-const { mentionedUserId } = require("./commandUtils");
-const { hasModeratorRole, isStaffMember } = require("./accessPolicy");
+const { mentionedUserId } = require("../bot/commandUtils");
+const { hasModeratorRole, isStaffMember } = require("../bot/accessPolicy");
 
 const MAX_MUTE = 28 * 24 * 60 * 60 * 1000;
 const USAGE = "Usa `!tars mutea a @usuario por 10 minutos`, `!tars desmutea a @usuario`, " +

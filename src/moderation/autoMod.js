@@ -1,5 +1,5 @@
 const { PermissionFlagsBits: P, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
-const { BoundedMap } = require('./boundedMap');
+const { BoundedMap } = require('../storage/boundedMap');
 const { inviteCodes, scanText, scanAttachments, createSpamTracker } = require('./autoModFilter');
 const { buildReview, parseVerdict } = require('./autoModReview');
 
@@ -7,7 +7,7 @@ const RULE_LABEL = { respeto: '1️⃣ Respeto', orden: '2️⃣ Orden', conteni
 const WARNING_WINDOW = 7 * 86400000, REPEAT_LIMIT = 3, BUFFER = 40, REVIEW_SIZE = 25;
 const clip = (text, max) => { const value = String(text || '').replace(/`/g, "'"); return value.length > max ? `${value.slice(0, max - 1)}…` : value; };
 
-function createAutoMod({ client, complete, config = require('../config/automod.json'), isModerator = () => false, store,
+function createAutoMod({ client, complete, config = require('../../config/automod.json'), isModerator = () => false, store,
   ignoreChannelIds = () => [], now = Date.now, setTimer = (fn, ms) => setTimeout(fn, ms).unref?.(),
   batchSize = 30, batchIdleMs = 20 * 60000, respectDelayMs = 20000, minReviewGapMs = 60000 } = {}) {
   const spam = createSpamTracker({ now });

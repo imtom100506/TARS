@@ -1,7 +1,7 @@
 const { setTimeout: sleep } = require('node:timers/promises');
 const { withAIRetry } = require('./aiRetry');
 const { responseLimit, compactResponse } = require('./responsePolicy');
-const { BoundedMap } = require('./boundedMap');
+const { BoundedMap } = require('../storage/boundedMap');
 
 const unavailable = () => Object.assign(new Error('Los proveedores de IA no están disponibles.'), { code: 'AI_UNAVAILABLE' });
 const clip = (text, max) => text.length <= max ? text : `${text.slice(0, max / 2)}\n[Contenido recortado]\n${text.slice(-max / 2)}`;
@@ -13,8 +13,9 @@ function retryAfter(value, now) {
   return Number.isFinite(delay) ? Math.max(1000, delay) : 60000;
 }
 
+// purpose etiqueta las métricas (chat, moderacion); metrics es opcional (ver aiMetrics.js).
 function createAI({ systemPrompt, env = process.env, fetchImpl = global.fetch,
-  wait = sleep, now = Date.now, spacingMs = 10000, maxHistories = 500 } = {}) {
+  wait = sleep, now = Date.now, spacingMs = 10000, maxHistories = 500, purpose = 'chat', metrics = null } = {}) {
   const histories = new BoundedMap(maxHistories);
   // Only pending work lives outside the bounded history cache (at most eight turns).
   const turns = new Set(), conversationQueues = new Map();
@@ -45,6 +46,8 @@ function createAI({ systemPrompt, env = process.env, fetchImpl = global.fetch,
     else body.max_tokens = 1024;
     const reservation = budget ? await budget.reserve({ tokens: Buffer.byteLength(JSON.stringify(messages), 'utf8') + (body.max_completion_tokens || body.max_tokens) }) : undefined;
     signal?.throwIfAborted();
+    const started = now();
+    let usage, failure = null;
     try {
       const response = await fetchImpl(provider.url, {
         method: 'POST',
@@ -53,9 +56,11 @@ function createAI({ systemPrompt, env = process.env, fetchImpl = global.fetch,
       });
       // Leer el cuerpo dentro del mismo manejo de errores y timeout.
       const data = await response.json();
+      usage = data?.usage;
       if (response.ok && data.success !== false) await reservation?.settle?.(data.usage?.total_tokens);
       if (!response.ok || data.success === false) {
         const status = response.ok ? 503 : response.status;
+        failure = `http_${status}`;
         if (status === 429) provider.blockedUntil = now() + retryAfter(response.headers.get('retry-after'), now());
         // No registrar cuerpos ni cabeceras que puedan contener datos privados.
         throw Object.assign(new Error(`${provider.name}: HTTP ${status}`), { status });
@@ -63,15 +68,32 @@ function createAI({ systemPrompt, env = process.env, fetchImpl = global.fetch,
       const choice = data.choices?.[0];
       const text = choice?.message?.content?.trim();
       if (!text || choice.finish_reason === 'length') {
+        failure = 'incompleta';
         throw Object.assign(new Error(`${provider.name}: respuesta vacía o incompleta`), { status: 503 });
       }
       return text;
     } catch (error) {
+      failure ??= signal?.aborted ? 'cancelada' : 'red_o_formato';
       signal?.throwIfAborted();
       if (error.status) throw error;
       // Fallos de red, JSON inválido y timeout son recuperables.
       throw Object.assign(new Error(`${provider.name}: fallo de conexión o respuesta`), { status: 503 });
+    } finally {
+      // Incluye las respuestas descartadas por incompletas: sus tokens también se consumieron.
+      measure(() => metrics.request({ purpose, provider: provider.name, ok: failure === null, code: failure, latencyMs: now() - started, usage }));
     }
+  }
+
+  // Las métricas nunca alteran ni bloquean una respuesta.
+  function measure(fn) {
+    if (!metrics) return;
+    try { fn(); } catch { /* sin efecto en la consulta */ }
+  }
+  // Resultado de una consulta completa, desde que entra en la cola.
+  function track(task, started) {
+    if (!metrics) return;
+    task.then(() => measure(() => metrics.interaction({ purpose, ok: true, latencyMs: now() - started })),
+      error => measure(() => metrics.interaction({ purpose, ok: false, code: error?.code || error?.name || 'error', latencyMs: now() - started })));
   }
 
   async function generate(messages, signal, onProviderFailure) {
@@ -99,7 +121,9 @@ function createAI({ systemPrompt, env = process.env, fetchImpl = global.fetch,
     };
     if (pending >= 8) {
       logBalance();
-      return Promise.reject(Object.assign(new Error('Cola de IA llena.'), { code: 'AI_BUSY' }));
+      const busy = Promise.reject(Object.assign(new Error('Cola de IA llena.'), { code: 'AI_BUSY' }));
+      track(busy, now());
+      return busy;
     }
     pending++;
     const key = JSON.stringify([userId, conversationId ?? 'default:text']);
@@ -138,6 +162,7 @@ function createAI({ systemPrompt, env = process.env, fetchImpl = global.fetch,
     });
     queue = next;
     conversationQueues.set(key, next);
+    track(task, enqueued);
     return task;
   }
 
@@ -147,11 +172,15 @@ function createAI({ systemPrompt, env = process.env, fetchImpl = global.fetch,
     for (const turn of turns) if (turn.userId === userId) turn.cleared = true;
   }
   // Generación directa sin personalidad, memoria ni recorte: usada por la moderación automática.
-  async function complete(messages, { signal } = {}) {
-    if (pending >= 8) throw Object.assign(new Error('Cola de IA llena.'), { code: 'AI_BUSY' });
-    pending++;
-    try { return await generate(messages, signal); }
-    finally { pending--; }
+  function complete(messages, { signal } = {}) {
+    const task = (async () => {
+      if (pending >= 8) throw Object.assign(new Error('Cola de IA llena.'), { code: 'AI_BUSY' });
+      pending++;
+      try { return await generate(messages, signal); }
+      finally { pending--; }
+    })();
+    track(task, now());
+    return task;
   }
   return { askAI, clearHistory, complete, setBudget: value => { budget = value; } };
 }

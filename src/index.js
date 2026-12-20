@@ -1,35 +1,39 @@
-require("dotenv").config();
-const radarPresence = require('./radarPresence.cjs').startRadarPresence();
+// Punto de entrada y raíz de composición de TARS: crea el cliente de Discord, conecta los servicios
+// (ai/, activity/, bot/, moderation/, storage/, infra/) y enruta eventos y comandos. La lógica de cada
+// dominio vive en su carpeta; ver docs/ARCHITECTURE.md.
+require("dotenv").config({ quiet: true });
+const radarPresence = require('./infra/radarPresence.cjs').startRadarPresence();
 const { Client, GatewayIntentBits, Partials, REST, Routes, SlashCommandBuilder, PermissionFlagsBits, ActivityType, Events } = require("discord.js");
-const { askAI, clearHistory, setBudget } = require("./ai");
-const keepAlive = require("./keepAlive");
-const { summaryCount, countFromText, splitResponse } = require("./commandUtils");
-const path = require('node:path');
-const { conversationScope } = require('./conversationScope');
-const { createOperationalLog } = require('./operationalLog');
-const { createFileStore } = require('./fileStore');
-const { createRecentContext } = require('./recentContext');
-const { createRequestLimits } = require('./requestLimits');
-const { activityVisibility, hasModeratorRole, canReadHistory } = require('./accessPolicy');
-const { echoedViolation } = require('./replyGuard');
-const { createAI } = require('./aiClient');
-const { createAutoMod } = require('./autoMod');
-const { createStaffCommands } = require('./staffCommands');
-const { disconnectMember } = require('./disconnectMember');
-const { HELP, commandReply } = require("./botCapabilities");
-const { parseModeration, moderate } = require("./moderation");
-const { createTextMutes } = require("./textMute");
-const { createDiscordMuteStore } = require("./muteStore");
-const { createUsageBudget } = require("./usageBudget");
-const { deleteMessages, confirmDelete } = require('./deleteMessages');
-const { createServerActivity, MARKER: ACTIVITY_MARKER } = require('./serverActivity');
-const { activityReply } = require('./activityReply');
-const { isActivityQuestion } = require('./activityQuery');
-const { createServerAudit, auditRequested } = require('./serverAudit');
-const { KICK_COMMAND, isAuditQuery } = require('./commandIntent');
-const { createServerMembers, isMemberCountQuestion } = require('./serverMembers');
+const { askAI, clearHistory, setBudget } = require("./ai/ai");
+const keepAlive = require("./infra/keepAlive");
+const { summaryCount, countFromText, splitResponse } = require("./bot/commandUtils");
+const { stateChannelId, dataPath, llmRequestsPerMinute, automodDailyTokens, logChannelResolver } = require('./config');
+const { conversationScope } = require('./ai/conversationScope');
+const { createOperationalLog } = require('./infra/operationalLog');
+const { createFileStore } = require('./storage/fileStore');
+const { createRecentContext } = require('./ai/recentContext');
+const { createRequestLimits } = require('./bot/requestLimits');
+const { activityVisibility, hasModeratorRole, canReadHistory } = require('./bot/accessPolicy');
+const { echoedViolation } = require('./ai/replyGuard');
+const { createAI } = require('./ai/aiClient');
+const { aiMetrics } = require('./ai/aiMetrics');
+const { createAutoMod } = require('./moderation/autoMod');
+const { createStaffCommands } = require('./moderation/staffCommands');
+const { disconnectMember } = require('./moderation/disconnectMember');
+const { HELP, commandReply } = require("./bot/botCapabilities");
+const { parseModeration, moderate } = require("./moderation/moderation");
+const { createTextMutes } = require("./moderation/textMute");
+const { createDiscordMuteStore } = require("./storage/muteStore");
+const { createUsageBudget } = require("./ai/usageBudget");
+const { deleteMessages, confirmDelete } = require('./moderation/deleteMessages');
+const { createServerActivity, MARKER: ACTIVITY_MARKER } = require('./activity/serverActivity');
+const { activityReply } = require('./activity/activityReply');
+const { isActivityQuestion } = require('./activity/activityQuery');
+const { createServerAudit, auditRequested } = require('./activity/serverAudit');
+const { KICK_COMMAND, isAuditQuery } = require('./bot/commandIntent');
+const { createServerMembers, isMemberCountQuestion } = require('./activity/serverMembers');
 const serverMembers = createServerMembers();
-const { createChannelKnowledge, isContentQuestion } = require('./channelKnowledge');
+const { createChannelKnowledge, isContentQuestion } = require('./bot/channelKnowledge');
 const channelKnowledge = createChannelKnowledge();
 
 const client = new Client({
@@ -52,7 +56,7 @@ const health = { activity: 0, mutes: 0, budget: 0 };
 // Al apagarse se guarda igualmente; ante una caída abrupta se pierden como máximo estos minutos.
 const ACTIVITY_SAVE_MS = 10 * 60 * 1000;
 const allowRequest = createRequestLimits();
-const muteStateChannel = process.env.TARS_STATE_CHANNEL_ID || process.env.LOG_CHANNEL_ID;
+const muteStateChannel = stateChannelId(process.env);
 const activity = createServerActivity({ store: muteStateChannel ? createDiscordMuteStore(client, muteStateChannel,
   global.fetch, ACTIVITY_MARKER, 'tars-activity.json', { compress: true }) : undefined });
 const activityError = error => { health.activity = 0; console.error('[actividad]', error.message); };
@@ -65,22 +69,18 @@ async function getAuditReply(guild, question, options) {
 client.on('guildAuditLogEntryCreate', (entry, guild) => { void audit.record(entry, guild).catch(activityError); });
 const textMutes = createTextMutes({ store: muteStateChannel ? createDiscordMuteStore(client, muteStateChannel) : undefined });
 const channelContext = createRecentContext();
-const rate = (key, fallback) => { const value = Number(process.env[key]); return Number.isInteger(value) && value > 0 && value <= 60 ? value : fallback; };
-const budget = createUsageBudget({ minuteRequests: rate('TARS_LLM_REQUESTS_PER_MINUTE', 6), store: muteStateChannel ? createDiscordMuteStore(client, muteStateChannel,
-  global.fetch, 'TARS · Presupuesto IA · No borrar', 'tars-usage.json') : createFileStore(path.join(process.env.TARS_DATA_DIR || path.join(__dirname, '..', 'data'), 'usage.json')) });
+const budget = createUsageBudget({ minuteRequests: llmRequestsPerMinute(process.env), store: muteStateChannel ? createDiscordMuteStore(client, muteStateChannel,
+  global.fetch, 'TARS · Presupuesto IA · No borrar', 'tars-usage.json') : createFileStore(dataPath('usage.json', process.env)) });
 setBudget(budget);
 // La moderación automática usa su propio proveedor y presupuesto para no agotar las respuestas de chat.
 const stateStore = (marker, file) => muteStateChannel ? createDiscordMuteStore(client, muteStateChannel, global.fetch, marker, file)
-  : createFileStore(path.join(process.env.TARS_DATA_DIR || path.join(__dirname, '..', 'data'), file));
-const moderationAI = createAI({ systemPrompt: '', spacingMs: 3000 });
-moderationAI.setBudget(createUsageBudget({ minuteRequests: 4, dailyRequests: 300,
-  dailyTokens: Number(process.env.TARS_AUTOMOD_DAILY_TOKENS) > 0 ? Number(process.env.TARS_AUTOMOD_DAILY_TOKENS) : 90000,
-  store: stateStore('TARS · Presupuesto moderación · No borrar', 'tars-automod-usage.json') }));
-const logChannelIds = guildId => {
-  let mapped;
-  try { mapped = JSON.parse(process.env.TARS_LOG_CHANNELS || '{}')[guildId]; } catch { mapped = null; }
-  return [process.env.LOG_CHANNEL_ID, process.env.TARS_STATE_CHANNEL_ID, mapped].filter(Boolean);
-};
+  : createFileStore(dataPath(file, process.env));
+const moderationAI = createAI({ systemPrompt: '', spacingMs: 3000, purpose: 'moderacion', metrics: aiMetrics });
+const moderationBudget = createUsageBudget({ minuteRequests: 4, dailyRequests: 300,
+  dailyTokens: automodDailyTokens(process.env),
+  store: stateStore('TARS · Presupuesto moderación · No borrar', 'tars-automod-usage.json') });
+moderationAI.setBudget(moderationBudget);
+const logChannelIds = logChannelResolver(process.env);
 const autoMod = createAutoMod({ client, complete: messages => moderationAI.complete(messages),
   isModerator: hasModeratorRole, ignoreChannelIds: logChannelIds, store: stateStore('TARS · Moderación automática · No borrar', 'tars-automod.json') });
 const autoModError = error => console.error('[automod]', error.message);
@@ -256,7 +256,8 @@ async function execute(ctx, command, argument) {
     return summarize(ctx, count);
   }
   if (!text) return ctx.reply("Escribe algo después de `!tars`");
-  const recent = channelContext.get(ctx.channel.id) || [];
+  // Sin el propio mensaje !tars: la IA ya lo recibe como «Pregunta» y no debe pagarlo dos veces.
+  const recent = channelContext.get(ctx.channel.id, { excludeMessageId: ctx.messageId }) || [];
   if (!allowRequest(ctx.user.id, ctx.guild?.id)) return ctx.reply('Dame un momento antes de hacer otra consulta.');
   if (contentRequested) {
     const knowledge = await channelKnowledge.read(ctx.guild, text, { requesterId: ctx.user.id, responseChannelId: ctx.channel.id });
@@ -267,6 +268,8 @@ async function execute(ctx, command, argument) {
     }));
   }
   if (isMemberCountQuestion(text)) return ctx.reply(await serverMembers.reply(ctx.guild));
+  // Este orden importa: la descarga de miembros (caché de 60 s) también rellena la caché de nombres
+  // que usa el contexto de actividad para rankings y búsquedas por nombre.
   const serverContext = await serverMembers.context(ctx.guild);
   const activityContext = await getActivityContext(ctx.guild, text, ctx.user.id, ctx.channel.id);
   // Sin Leer historial en el canal, la IA no recibe los mensajes recientes que el solicitante no podría ver.
@@ -333,7 +336,7 @@ client.on("messageCreate", async message => {
   // Sin await: el contador va en cola tras el guardado periódico y no debe retrasar los comandos.
   if (message.guild) void activity.message(message).catch(activityError);
   if (message.guild) void autoMod.handleMessage(message).catch(autoModError);
-  channelContext.add(message.channel.id, message.author.id, `${message.author.username}: ${message.content}`);
+  channelContext.add(message.channel.id, message.author.id, `${message.author.username}: ${message.content}`, message.id);
   const match = message.content.trim().match(/^!(tars|reset|ping|ayuda|resumir|usuarios|borrar)(?:\s+([\s\S]*))?$/i);
   const ctx = {
     user: message.author, guild: message.guild, channel: message.channel, messageId: message.id, input: message.content,
@@ -377,7 +380,11 @@ client.on("error", error => {
   void sendLog("error_fatal", { error: error.message });
 });
 
-keepAlive(undefined, { ready: () => client.isReady() && Date.now() - health.activity < 2 * ACTIVITY_SAVE_MS && Date.now() - health.mutes < 30000 && Date.now() - health.budget < 120000 });
+keepAlive(undefined, {
+  ready: () => client.isReady() && Date.now() - health.activity < 2 * ACTIVITY_SAVE_MS && Date.now() - health.mutes < 30000 && Date.now() - health.budget < 120000,
+  // Contadores en memoria más el presupuesto persistente de 24 h; consultarlos no llama a la IA.
+  metrics: () => ({ ...aiMetrics.snapshot(), presupuesto_24h: { chat: budget.status(), moderacion: moderationBudget.status() } }),
+});
 keepAlive.selfPing();
 client.login(process.env.DISCORD_TOKEN).catch(error => {
   console.error("Error al conectar con Discord:", error.message);

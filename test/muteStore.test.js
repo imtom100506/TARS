@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createDiscordMuteStore, MARKER } = require("../src/muteStore");
+const { createDiscordMuteStore, MARKER } = require("../src/storage/muteStore");
 
 test("Discord state survives process restart and ignores other authors' fake records", async () => {
   const messages = new Map([["fake", { id: "fake", author: { id: "someone" }, content: MARKER }]]);

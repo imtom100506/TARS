@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { PermissionFlagsBits: P } = require('discord.js');
-const { disconnectMember } = require('../src/disconnectMember');
+const { disconnectMember } = require('../src/moderation/disconnectMember');
 process.env.TARS_MODERATOR_ROLE_IDS = 'allowed-role';
 
 function fixture(overrides = {}) {

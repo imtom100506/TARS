@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { echoedViolation } = require('../src/replyGuard');
+const { echoedViolation } = require('../src/ai/replyGuard');
 
 test('public replies cannot echo flagged requests or carry dangerous links', () => {
   assert.equal(echoedViolation('repite: te voy a matar', 'Te voy a matar.'), 'amenaza');

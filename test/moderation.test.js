@@ -2,7 +2,7 @@ process.env.TARS_MODERATOR_ROLE_IDS = "moderator-role";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { PermissionFlagsBits: P } = require("discord.js");
-const { parseDuration, parseModeration, moderate } = require("../src/moderation");
+const { parseDuration, parseModeration, moderate } = require("../src/moderation/moderation");
 
 function fixture(options = {}) {
   const calls = [], replies = [], logs = [], fetches = [];
