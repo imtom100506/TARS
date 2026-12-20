@@ -11,7 +11,8 @@ function auditRequested(text) {
   if (/\b(comandos|commands|ayuda|help)\b/.test(q)) return false;
   if (/\b(quien|cuando)\b.*\b(?:se )?conecto(?: al| a| en)|\bquienes\b.*\bconectaron\b/.test(q)) return true;
   return /auditoria/.test(q) || /\b(quien|que|cuando|muestra|dime|consulta|resume|ver|hubo|registro|ultim\w*)\b/.test(q) &&
-    /ban\w*|kick\w*|expuls\w*|mute\w*|timeout|silenci\w*|ensord\w*|encord\w*|movio|movieron|movimientos|desconecto|desconexiones|entro|entradas|salio|salidas/.test(q);
+    // Palabras completas: «banda», «banco», «dentro» o «centro» no son consultas de moderación.
+    /\b(?:(?:un|des)?ban(?:s|e\w*|n\w*)?|kick\w*|expuls\w*|(?:un|des)?mute\w*|timeouts?|silenci\w*|ensord\w*|encord\w*|movio|movieron|movimientos|desconecto|desconexiones|entro|entradas|salio|salidas)\b/.test(q);
 }
 function createServerAudit({ activity, now = Date.now, maxPages = 10, refreshMs = 30000, requestMs = 10000 }) {
   let sequence = 0;

@@ -415,6 +415,22 @@ test('a prefix request is sent once as the question, not repeated in the recent 
   assert.doesNotMatch(options.context, /!tars qué opinas/);
 });
 
+test('time and date questions are answered in code; the AI only gets the time when the message is about dates', async () => {
+  const { client, aiCalls } = bot(); const receive = client.listeners('messageCreate')[0];
+  const channel = { id: 'c1', sendTyping: async () => {} };
+  const replies = [];
+  await receive({ id: 'm1', content: '!tars ¿qué hora es en Tokio?', author: { id: '1', username: 'tester' }, channel, reply: async payload => replies.push(payload) });
+  assert.match(replies[0].content, /^En Japón \(Tokio\) (?:son las|es la) \d\d:\d\d \(\S+ \d\d-\d\d-\d{4}, UTC\+9\)\.\nEn Chile/);
+  const request = interaction('tars', 'qué fecha es hoy', {});
+  await client.listeners('interactionCreate')[0](request);
+  assert.match(request.replies[0].content, /^Hoy es \S+ \d\d-\d\d-\d{4} en Chile\.$/);
+  assert.equal(aiCalls.length, 0);
+  await receive({ id: 'm2', content: '!tars cuántos días faltan para año nuevo?', author: { id: '1', username: 'tester' }, channel, reply: async () => {} });
+  assert.match(aiCalls.at(-1)[2].context, /^Fecha y hora actuales .*Chile \S+ \d\d-\d\d-\d{4}, \d\d:\d\d \(UTC[−+]\d+\)/);
+  await receive({ id: 'm3', content: '!tars cuéntame un chiste', author: { id: '1', username: 'tester' }, channel, reply: async () => {} });
+  assert.doesNotMatch(aiCalls.at(-1)[2].context, /Fecha y hora actuales/);
+});
+
 test('a text-muted member cannot use TARS publicly, except private help and reset', async () => {
   const { client, aiCalls } = bot(undefined, { mutedUser: '1' });
   const request = interaction('tars', 'Hola', { id: 'g' });

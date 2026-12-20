@@ -23,6 +23,13 @@ test('audit intent detection distinguishes read-only questions from commands and
   for (const text of ['quién hizo kick a <@2>', 'quién muteó a Ana', 'resume la auditoría', 'quién movió a Ana', 'quién entró al canal', 'quién puso timeout a Ana', 'quién se conectó al canal']) assert.ok(auditRequested(text), text);
   for (const text of ['mutea a <@2> por 10 minutos', 'saca a <@2>', 'qué comandos tienes para mutear', 'cómo va la actividad del servidor']) assert.equal(auditRequested(text), false, text);
 });
+test('audit intent matches whole moderation words, not fragments of ordinary words', () => {
+  for (const text of ['quién baneó a Ana', 'quién desbaneó a Ana', 'hubo bans hoy', 'muestra los baneos de ayer', 'quién desmuteó a Ana', 'cuándo expulsaron a Ana', 'quién salió del canal']) assert.ok(auditRequested(text), text);
+  for (const text of [
+    'Solo queria saludarte, Render supero el limite de ancho de banda, cuando yo te ejecute en el terminal',
+    'qué hay dentro de la caja', 'cuándo abandonaste el juego', 'qué banda te gusta', 'cuándo fuiste al banco', 'dime algo del centro de la ciudad', 'qué tal el baño',
+  ]) assert.equal(auditRequested(text), false, text);
+});
 test('REST audit identifies executors for bans, kicks, mute, deafen and timeout', async () => {
   const f = fixture();
   f.set([f.entry('1', A.MemberBanAdd), f.entry('2', A.MemberKick), f.entry('3', A.MemberUpdate, { changes: [{ key: 'mute', new: true }, { key: 'deaf', new: true }, { key: 'communication_disabled_until', new: '2026-11-06T00:00:00Z' }] })]);

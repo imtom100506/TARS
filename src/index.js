@@ -21,6 +21,7 @@ const { createAutoMod } = require('./moderation/autoMod');
 const { createStaffCommands } = require('./moderation/staffCommands');
 const { disconnectMember } = require('./moderation/disconnectMember');
 const { HELP, commandReply } = require("./bot/botCapabilities");
+const { timeReply, timeContext } = require('./bot/timeReply');
 const { parseModeration, moderate } = require("./moderation/moderation");
 const { createTextMutes } = require("./moderation/textMute");
 const { createDiscordMuteStore } = require("./storage/muteStore");
@@ -230,6 +231,9 @@ async function execute(ctx, command, argument) {
   if (moderation) return moderate(ctx, moderation, sendLog, textMutes, { isStaff: autoMod.isStaff });
   const directReply = command === "tars" ? commandReply(text) : null;
   if (directReply) return ctx.reply(directReply);
+  // «Qué hora es (en Tokio)», «qué fecha es»: calculado en código, sin IA. Fechas DD-MM-YYYY.
+  const timeAnswer = command === "tars" ? timeReply(text) : null;
+  if (timeAnswer) return ctx.reply(timeAnswer);
   const isKick = command === "tars" && KICK_COMMAND.test(text);
   const isSummary = command === "resumir" || (command === "tars" && !contentRequested && /\bresum(?:e|ir)\b/i.test(text));
   if (!ctx.guild && (command === "usuarios" || isKick || isSummary)) {
@@ -276,7 +280,8 @@ async function execute(ctx, command, argument) {
   const visibleRecent = recent.length && await canReadHistory(ctx.guild, ctx.channel, ctx.user.id).catch(() => false) ? recent : [];
   const response = activityReply(activityContext, text, ctx.user.id) || await askAI(ctx.user.id, text, {
     conversationId: conversationScope({ guildId: ctx.guild?.id, channelId: ctx.channel.id, userId: ctx.user.id }),
-    context: `${serverContext}\n${activityContext}\nUsuario que pregunta: ${ctx.user.username} (${ctx.user.id}).\n\nContexto reciente del canal:\n${visibleRecent.join("\n")}`,
+    // La hora solo viaja a la IA cuando el mensaje habla de horas, fechas o días.
+    context: `${[timeContext(text), serverContext].filter(Boolean).join('\n')}\n${activityContext}\nUsuario que pregunta: ${ctx.user.username} (${ctx.user.id}).\n\nContexto reciente del canal:\n${visibleRecent.join("\n")}`,
   });
   await publicReply(ctx, text, response);
 }

@@ -26,6 +26,7 @@ la actividad «Observando: Ayudando a la comunidad».
 | `!tars ¿cómo ha ido la actividad del servidor?` | Cifras de actividad respondidas directamente desde los contadores, sin IA. |
 | `!tars hasta qué hora se quedaron anoche` | Última salida o presencia de voz observada (20:00–06:00 por defecto), sin IA. |
 | `!tars cuánta gente hay en el server` | Recuento de personas, conectadas y bots, sin IA. |
+| `!tars qué hora es` · `!tars qué hora es en Tokio` · `!tars qué fecha es hoy` | Hora y fecha calculadas en código, sin IA: Chile (America/Santiago) por defecto y cualquier país o ciudad nombrados, con Chile como referencia. Fechas en formato DD-MM-YYYY. Si la pregunta incluye algo más, responde la IA con la hora calculada. |
 | `!tars quién baneó a @usuario` | Auditoría de moderación (privada: efímera en slash, por MD con `!tars`), sin IA. |
 | `!tars saca a @usuario del canal de voz` | Desconecta de voz (también `kick`, `expulsa`, `bota`, `desconecta`). No expulsa del servidor. |
 | `!tars mutea a @usuario por 10 minutos` · `!tars desmutea a @usuario` | Mute **solo de texto** (hasta 28 días) y su retirada. |
