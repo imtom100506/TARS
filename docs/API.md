@@ -40,8 +40,10 @@ Orden de los mensajes enviados:
 El contexto del chat normal contiene el recuento de miembros, la actividad solo si se preguntó por
 ella, el nombre e ID del solicitante y los mensajes recientes del canal que el solicitante puede leer
 (hasta 15, de 500 caracteres cada uno, sin incluir el propio mensaje `!tars`). Solo cuando el
-mensaje habla de horas, fechas o días (`src/bot/timeReply.js`), empieza con la fecha y hora de Chile,
-la hora UTC y la de los lugares nombrados (unos 230 caracteres más 50 por lugar), en formato DD-MM-YYYY. No se guarda en el
+mensaje habla de horas, fechas, días de la semana o noche/madrugada (`src/bot/timeReply.js`), empieza
+con la fecha y hora de Chile, la hora UTC y la de los lugares nombrados (unos 230 caracteres más 50 por
+lugar), en formato DD-MM-YYYY. Si además pregunta por países, el mundo o «dónde», añade qué fechas
+conviven ahora con sus husos y la hora de cada huso (unos 1.250 caracteres más). No se guarda en el
 historial ni va en el prompt de sistema, así que no afecta a la caché de Groq.
 
 ### Caché de prompts de Groq

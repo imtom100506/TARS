@@ -140,9 +140,48 @@ function parts(date, zone) {
 const at = t => `${t.hour === 1 ? 'es la' : 'son las'} ${t.time}`;
 
 // Contexto para la IA: solo cuando el mensaje habla de tiempo (o nombra un lugar junto a una hora).
-const TIME_TOPIC = /\b(horas?|horarios?|reloj|fechas?|dias?|hoy|manana|ayer|anoche|semanas?|mes|meses|ano|anos|faltan?|zona horaria|time|date|today|tomorrow)\b/;
+const TIME_TOPIC = /\b(horas?|horarios?|reloj|fechas?|dias?|hoy|manana|ayer|anoche|semanas?|mes|meses|ano|anos|faltan?|husos?|zonas? horarias?|lunes|martes|miercoles|jueves|viernes|sabado|domingo|noche|madrugada|mediodia|medianoche|amanecer|anochecer|time|date|today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|night)\b/;
+// «¿Hay algún país donde aún sea sábado?»: con estas palabras la IA recibe además la hora del mundo.
+const WORLD_QUESTION = /\b(pais|paises|mundo|planeta|lugar|lugares|donde|zonas?|husos?|continentes?|ciudad|ciudades|country|countries|world|where)\b/;
+// Una zona representativa por huso, de oeste a este (UTC−12 son islas deshabitadas).
+const WORLD = [
+  ['islas deshabitadas', 'Etc/GMT+12'], ['Samoa Americana', 'Pacific/Pago_Pago'], ['Hawái', 'Pacific/Honolulu'], ['Alaska', 'America/Anchorage'],
+  ['Los Ángeles', 'America/Los_Angeles'], ['Denver', 'America/Denver'], ['Ciudad de México', 'America/Mexico_City'],
+  ['Nueva York', 'America/New_York'], ['Lima', 'America/Lima'], ['Bogotá', 'America/Bogota'], ['Caracas', 'America/Caracas'],
+  ['La Paz', 'America/La_Paz'], ['Santo Domingo', 'America/Santo_Domingo'], ['Chile', 'America/Santiago'],
+  ['Buenos Aires', 'America/Argentina/Buenos_Aires'], ['Brasilia', 'America/Sao_Paulo'], ['Azores', 'Atlantic/Azores'],
+  ['Londres', 'Europe/London'], ['Madrid', 'Europe/Madrid'], ['El Cairo', 'Africa/Cairo'], ['Moscú', 'Europe/Moscow'],
+  ['Dubái', 'Asia/Dubai'], ['Pakistán', 'Asia/Karachi'], ['India', 'Asia/Kolkata'], ['Bangladés', 'Asia/Dhaka'],
+  ['Bangkok', 'Asia/Bangkok'], ['China', 'Asia/Shanghai'], ['Japón', 'Asia/Tokyo'], ['Sídney', 'Australia/Sydney'],
+  ['Nueva Caledonia', 'Pacific/Noumea'], ['Nueva Zelanda', 'Pacific/Auckland'], ['Samoa', 'Pacific/Apia'], ['Kiribati (Islas Line)', 'Pacific/Kiritimati'],
+];
+const minutes = label => {
+  const m = label.match(/^UTC([−+])(\d+)(?::(\d+))?$/);
+  return m ? (m[1] === '−' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] || 0)) : 0;
+};
+function worldClock(date) {
+  const groups = new Map();
+  for (const [name, zone] of WORLD) {
+    const t = parts(date, zone);
+    const group = groups.get(t.offset) || { ...t, names: [] };
+    group.names.push(name);
+    groups.set(t.offset, group);
+  }
+  const sorted = [...groups.values()].sort((a, b) => minutes(a.offset) - minutes(b.offset));
+  // Fechas que conviven ahora, con su rango de husos: lo que responde «¿dónde sigue siendo sábado?».
+  const spans = [];
+  for (const g of sorted) {
+    const last = spans.at(-1);
+    if (last && last.date === g.date) { last.to = g.offset; last.names.push(...g.names); }
+    else spans.push({ weekday: g.weekday, date: g.date, from: g.offset, to: g.offset, names: [...g.names] });
+  }
+  const dates = spans.map(s => `${s.weekday} ${s.date} de ${s.from} a ${s.to} (${s.names.join(', ')})`).join(' y ');
+  const clock = sorted.map(g => `${g.offset} ${g.names.join('/')} ${g.weekday.slice(0, 3)} ${g.time}`).join(' · ');
+  return `Ahora mismo es ${dates}.\nHora actual en el mundo, de oeste a este: ${clock}.`;
+}
 function timeContext(text, now = Date.now()) {
-  if (!TIME_TOPIC.test(normalize(text))) return '';
+  const q = normalize(text);
+  if (!TIME_TOPIC.test(q)) return '';
   const date = new Date(now);
   const chile = parts(date, CHILE.zone);
   const lines = [`Fecha y hora actuales (calculadas por TARS; úsalas solo si la pregunta lo requiere, en formato DD-MM-YYYY y con la hora de Chile salvo que pregunten por otro lugar): Chile ${chile.weekday} ${chile.date}, ${chile.time} (${chile.offset}); UTC ${date.toISOString().slice(0, 16).replace('T', ' ')}.`];
@@ -150,6 +189,7 @@ function timeContext(text, now = Date.now()) {
     const t = parts(date, place.zone);
     lines.push(`${place.name}: ${t.weekday} ${t.date}, ${t.time} (${t.offset}).`);
   }
+  if (WORLD_QUESTION.test(q)) lines.push(worldClock(date));
   return lines.join('\n');
 }
 

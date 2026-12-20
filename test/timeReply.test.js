@@ -37,4 +37,13 @@ test('the AI receives the time only when the message talks about time or dates',
   const context = timeContext('¿cuántos días faltan para año nuevo?', NOW);
   assert.match(context, /Chile domingo 20-12-2026, 00:35 \(UTC−3\); UTC 2026-12-20 03:35\./);
   assert.match(timeContext('¿en Tokio es de día ahora?', NOW), /\nJapón \(Tokio\): domingo 20-12-2026, 12:35 \(UTC\+9\)\./);
+  // Día de la semana sin pregunta por el mundo: solo Chile y UTC.
+  assert.doesNotMatch(timeContext('qué haces el sábado', NOW), /Hora actual en el mundo/);
+});
+
+test('questions about other countries get the dates that coexist and the time in every time zone', () => {
+  const context = timeContext('¿hay algún país donde aún sea sábado?', NOW);
+  assert.match(context, /Chile domingo 20-12-2026, 00:35/);
+  assert.match(context, /Ahora mismo es sábado 19-12-2026 de UTC−12 a UTC−4 \(islas deshabitadas, .*, Nueva York, Lima, Bogotá, Caracas, La Paz, Santo Domingo\) y domingo 20-12-2026 de UTC−3 a UTC\+14 \(Chile, /);
+  assert.match(context, /UTC−5 Nueva York\/Lima\/Bogotá sáb 22:35 .* UTC\+14 Kiribati \(Islas Line\) dom 17:35\.$/);
 });
